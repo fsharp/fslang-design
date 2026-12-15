@@ -9,7 +9,7 @@ The design suggestion [Support (a subset of) interpolated strings in Attribute p
 
 # Summary
 
-An interpolated string is a constant expression when each hole is a non-null constant string, integer, decimal, character, Boolean or `float` that prints the same on every .NET runtime, with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M`. The compiler evaluates it to the text that the same expression gives at run time. `[<Literal>]` values, attribute arguments and type provider static arguments can then use interpolation, as they already use `+`.
+An interpolated string is a constant expression when each hole is a non-null constant string, integer, decimal, character, Boolean, or a `float` from a subset that prints the same on every .NET runtime, with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M`. The compiler evaluates it to the text that the same expression gives at run time. `[<Literal>]` values, attribute arguments and type provider static arguments can then use interpolation, as they already use `+`.
 
 # Motivation
 
@@ -36,7 +36,7 @@ The `[<Obsolete>]` message is the use case of the suggestion. `+` is harder to r
 
 An interpolated string is a *constant interpolated string* when each hole obeys all of these rules:
 
-1. The hole has no alignment (`{e,8}`) and no format specifier (`{e:N2}`, `%x{e}`), except a bare `%s`, `%d`, `%i`, `%c` or `%M` on a hole of type `string`, integer, `char` or `decimal` respectively. These give the same text as `{e}`; `%b` gives `true` where `{e}` gives `True`, and flags, widths and precisions change the text.
+1. The hole has no alignment (`{e,8}`) and no format specifier (`{e:N2}`, `%x{e}`), except a bare `%s` on a `string` hole, `%d` or `%i` on an integer hole, `%c` on a `char` hole and `%M` on a `decimal` hole. These give the same text as `{e}`; `%b` gives `true` where `{e}` gives `True`, and flags, widths and precisions change the text.
 2. The hole expression is a constant expression of type `string`, `decimal`, `char`, `bool`, `float` or an integer type: `sbyte`, `byte`, `int16`, `uint16`, `int32`, `uint32`, `int64` or `uint64`. A numeric type can have a unit of measure: `{5<m>}` gives `5`. A `string` value is not `null`. A `float` value qualifies under the rule in [Float holes](#float-holes).
 
 The rules apply to all interpolated string forms: `$"..."`, `$@"..."`, `$"""..."""` and `$$"""..."""`. A constant interpolated string has type `string` and is a constant expression. So it can be an operand of `+` or a hole of another constant interpolated string. Interpolated strings without holes are constant expressions already and do not change.
@@ -64,10 +64,11 @@ let CountFormat = $"{Items}: %%d"    // "api/v2/items: %d", usable as a printf f
 
 ## Float holes
 
-A `float` prints differently on .NET Framework, which gives 15 significant digits, and on .NET Core 3.0 and later, which give the shortest text that reads back, and the two switch to exponent notation at different magnitudes: `0.1 + 0.2` is `0.3` and `0.30000000000000004`, `-0.0` is `0` and `-0`. A `float` hole is constant when both print the same text, that is when:
+A `float` prints differently on .NET Framework, which gives 15 significant digits, and on .NET Core 3.0 and later, which give the shortest text that reads back, and the two switch to exponent notation at different magnitudes: `0.1 + 0.2` is `0.3` and `0.30000000000000004`, `-0.0` is `0` and `-0`. A `float` hole is constant only in a subset of the cases where both print the same text, that is when:
 
-- the value is positive zero, or its magnitude is from 0.0001 up to but excluding 10^15; and
-- it is the double nearest to a decimal number of at most 15 significant digits.
+- the value is positive zero, or its magnitude is from 0.0001 up to but excluding 10^15;
+- it is the double nearest to a decimal number of at most 15 significant digits; and
+- the hole does not use `**`, because `Math.Pow` gives different results on the two runtimes: `1.0 ** (0.0 / 0.0)` is `1` on .NET and `NaN` on .NET Framework. The other `float` operations of a constant expression give the same result on both.
 
 In that range such a decimal identifies its double uniquely, so both runtimes print it in plain notation, without exponent or trailing zeros: `{1.5}`, `{-0.25}` and `{100.0}` give `1.5`, `-0.25` and `100`. Every other `float` hole is not a constant (FS0267 where one is required): `0.1 + 0.2`, `-0.0`, `NaN`, the infinities, magnitudes outside the range, and values that need more than 15 digits. `float32` holes are not constants either: their texts differ between the runtimes for more values.
 
@@ -106,7 +107,7 @@ let dir = "data"
 
 > — OR —
 >
-> - An interpolated string whose holes are literal constant expressions of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type, or `float` whose value is positive zero or has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits, with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M` on a hole of type `string`, integer, `char` or `decimal` respectively. A numeric hole type can have a unit of measure. Its value is the concatenation of its text fragments and hole texts.
+> - An interpolated string whose holes are literal constant expressions of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type, or `float` whose value is positive zero or has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits and is not computed with `**`, with no alignment and no format specifier other than a bare `%s` on a `string` hole, `%d` or `%i` on an integer hole, `%c` on a `char` hole and `%M` on a `decimal` hole. A numeric hole type can have a unit of measure. Its value is the concatenation of its text fragments and hole texts. The text of a `string` hole is its value; the text of any other hole is the culture-invariant text that `string` gives for it: the digits with a leading `-` if negative, a `decimal` with its scale (`1.50m` gives `1.50`), the character, `True` or `False`, and a `float` in plain decimal notation.
 
 [Custom attribute](https://github.com/fsharp/fslang-spec/blob/main/spec/custom-attributes-and-reflection.md#custom-attributes) arguments and [provided type](https://github.com/fsharp/fslang-spec/blob/main/spec/provided-types.md) static parameters use this definition, so they do not change.
 
@@ -126,7 +127,7 @@ let dir = "data"
 
 # Prior art
 
-C# 10 [constant interpolated strings](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-10.0/constant_interpolated_strings.md) ([champion issue](https://github.com/dotnet/csharplang/issues/2951)) accept constant `string` holes without alignment or format specifiers, and reject a `null` constant hole (CS0133). F# accepts these holes too, and also integer, `decimal`, `char`, `bool` and `float` holes that print the same on every runtime, and the bare `%s`, `%d`, `%i`, `%c` and `%M` specifiers. C# cannot fold numeric holes: it formats them with the current culture.
+C# 10 [constant interpolated strings](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-10.0/constant_interpolated_strings.md) ([champion issue](https://github.com/dotnet/csharplang/issues/2951)) accept constant `string` holes without alignment or format specifiers, and reject a `null` constant hole (CS0133). F# accepts these holes too, and also the other holes and specifiers of rules 1 and 2. C# cannot fold numeric holes: it formats them with the current culture.
 
 C# also evaluates such strings at compile time outside constant contexts. This RFC does not require that, as F# does not require it for `+`.
 
@@ -144,7 +145,7 @@ Other .NET languages see an ordinary `const string` field or attribute value.
 
 ## Diagnostics
 
-Report the existing error FS0267, "This is not a valid constant expression or custom attribute value", on the first hole that breaks a rule, not on the whole string. A hole that breaks a rule and is never evaluated, such as one in the unused branch of `false && (...)`, is not reported.
+Report the existing error FS0267, "This is not a valid constant expression or custom attribute value", on the first hole that breaks a rule, not on the whole string. A hole that breaks a rule and is never evaluated, such as one in the unused branch of `false && (...)`, is not reported as FS0267. The usual type and format checks of the holes still apply there: `false && ($"%d{Root}" = "")` gives FS0001 when `Root` is a `string`, as before.
 
 ## Tooling
 
