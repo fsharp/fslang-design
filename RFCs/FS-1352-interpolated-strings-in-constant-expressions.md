@@ -37,13 +37,13 @@ The `[<Obsolete>]` message is the use case of the suggestion. `+` is harder to r
 An interpolated string is a *constant interpolated string* when each hole obeys all of these rules:
 
 1. The hole has no alignment (`{e,8}`) and no format specifier (`{e:N2}`, `%x{e}`), except a bare `%s`, `%d`, `%i`, `%c` or `%M` on a hole of type `string`, integer, `char` or `decimal` respectively. These give the same text as `{e}`; `%b` gives `true` where `{e}` gives `True`, and flags, widths and precisions change the text.
-2. The hole expression is a constant expression of type `string`, `decimal`, `char`, `bool`, `float` or an integer type: `sbyte`, `byte`, `int16`, `uint16`, `int32`, `uint32`, `int64` or `uint64`. A `string` value is not `null`. A `float` value qualifies under the rule in [Float holes](#float-holes).
+2. The hole expression is a constant expression of type `string`, `decimal`, `char`, `bool`, `float` or an integer type: `sbyte`, `byte`, `int16`, `uint16`, `int32`, `uint32`, `int64` or `uint64`. A numeric type can have a unit of measure: `{5<m>}` gives `5`. A `string` value is not `null`. A `float` value qualifies under the rule in [Float holes](#float-holes).
 
 The rules apply to all interpolated string forms: `$"..."`, `$@"..."`, `$"""..."""` and `$$"""..."""`. A constant interpolated string has type `string` and is a constant expression. So it can be an operand of `+` or a hole of another constant interpolated string. Interpolated strings without holes are constant expressions already and do not change.
 
 ## Value
 
-The value is the concatenation of the text fragments and the hole texts, in source order. The text fragments use the run-time escape rules (`{{`, `}}` and `%%`, or their `$$` forms). A `string` hole contributes its value. Any other hole contributes the text that `string` returns for it, which does not depend on culture: the digits with a leading `-` if negative (a decimal keeps its scale, `1.50m` gives `1.50`), the character, `True` or `False`, or for a `float` its plain decimal text (`1.5`, `100`). So the value is the one that the same expression gives at run time:
+The value is the concatenation of the text fragments and the hole texts, in source order. The text fragments use the run-time escape rules (`{{`, `}}` and `%%`, or their `$$` forms). A `string` hole contributes its value. Any other hole contributes the text that `string` gives for it: `{-12}`, `{1.50m}`, `{'x'}`, `{true}` and `{100.0}` give `-12`, `1.50`, `x`, `True` and `100`. The F# 11 compiler ([dotnet/fsharp#19971](https://github.com/dotnet/fsharp/pull/19971)) also uses `string` for these holes at run time. So the value does not depend on culture, and it is the one that the same expression gives at run time:
 
 ```fsharp
 [<Literal>]
@@ -69,7 +69,7 @@ A `float` prints differently on .NET Framework, which gives 15 significant digit
 - the value is positive zero, or its magnitude is from 0.0001 up to but excluding 10^15; and
 - it is the double nearest to a decimal number of at most 15 significant digits.
 
-In that range such a decimal identifies its double uniquely, so both runtimes print it in plain notation, without exponent or trailing zeros: `{1.5}`, `{-0.25}` and `{100.0}` give `1.5`, `-0.25` and `100`. Every other `float` hole is rejected: `0.1 + 0.2`, `-0.0`, `NaN`, the infinities, magnitudes outside the range, and values that need more than 15 digits. `float32` holes are rejected too: its texts differ between the runtimes for more values, and a `float32` constant in a string is rare.
+In that range such a decimal identifies its double uniquely, so both runtimes print it in plain notation, without exponent or trailing zeros: `{1.5}`, `{-0.25}` and `{100.0}` give `1.5`, `-0.25` and `100`. Every other `float` hole is not a constant (FS0267 where one is required): `0.1 + 0.2`, `-0.0`, `NaN`, the infinities, magnitudes outside the range, and values that need more than 15 digits. `float32` holes are not constants either: their texts differ between the runtimes for more values.
 
 ## Contexts
 
@@ -106,7 +106,7 @@ let dir = "data"
 
 > — OR —
 >
-> - An interpolated string whose holes are literal constant expressions of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type, or `float` whose value is positive zero or has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits, with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M` on a hole of type `string`, integer, `char` or `decimal` respectively. Its value is the concatenation of its text fragments and hole texts.
+> - An interpolated string whose holes are literal constant expressions of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type, or `float` whose value is positive zero or has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits, with no alignment and no format specifier other than a bare `%s`, `%d`, `%i`, `%c` or `%M` on a hole of type `string`, integer, `char` or `decimal` respectively. A numeric hole type can have a unit of measure. Its value is the concatenation of its text fragments and hole texts.
 
 [Custom attribute](https://github.com/fsharp/fslang-spec/blob/main/spec/custom-attributes-and-reflection.md#custom-attributes) arguments and [provided type](https://github.com/fsharp/fslang-spec/blob/main/spec/provided-types.md) static parameters use this definition, so they do not change.
 
@@ -120,8 +120,9 @@ let dir = "data"
 - Do nothing: `+` stays the only way.
 - Attribute arguments only, as the suggestion title says. Rejected: attribute arguments, `[<Literal>]` values and static arguments share one definition of constant expression.
 - Strict parity with C#: `string` holes only, no `%s`. Rejected in [discussion #854](https://github.com/fsharp/fslang-design/discussions/854): F# format specifiers already differ from C#, and F# formats integers, decimals, characters and Booleans with the invariant culture, so their text is known at compile time.
-- Every `float` and `float32` hole, with the text of the runtime that runs the compiler. Rejected: that text depends on the runtime (`-0.0` is `0` on .NET Framework and `-0` on .NET), so one source would give different constants.
+- Every `float` and `float32` hole, with the text of the runtime that runs the compiler. Rejected: the constant would depend on whether the compiler runs on .NET Framework or .NET.
 - `float32` holes under a similar rule. Not included: the rule needs more conditions for a case that is rare in constants. It can be added later.
+- Alignment and .NET format specifiers, such as `{Root,10}` and `{ApiVersion:D3}`. Rejected: they are rare in constants, and some `float` formats, such as `{0.1:F20}`, give different text on .NET Framework and .NET.
 
 # Prior art
 
@@ -131,8 +132,7 @@ C# also evaluates such strings at compile time outside constant contexts. This R
 
 # Compatibility
 
-- Not a breaking change: each new form gave FS0267 before.
-- A compiler without the feature, or with an older `--langversion`, reports FS0267 for the new forms, as before. Interpolated strings that are never evaluated, such as the unused branch of `false && (...)`, are not checked as constants.
+- Not a breaking change: where a new form is evaluated as a constant, it gave FS0267 before. A compiler without the feature, or with an older `--langversion`, still gives FS0267.
 - Binaries contain only the evaluated string: a literal field, an attribute blob, or a `Const.String` in F# metadata. Older compilers read them as before. The metadata format does not change.
 - No FSharp.Core change.
 
