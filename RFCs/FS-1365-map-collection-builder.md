@@ -1,10 +1,10 @@
 # F# RFC FS-1365 - C# collection expression support for F# maps
 
-The design suggestion [Support for C# collection expressions in F# maps](https://github.com/fsharp/fslang-suggestions/issues/1480) is not approved yet.
+The design suggestion [Support for C# collection expressions in F# maps](https://github.com/fsharp/fslang-suggestions/issues/1480) has been marked "approved in principle".
 This RFC covers the detailed proposal for this suggestion.
 
 - [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1480)
-- [ ] Approved in principle
+- [x] Approved in principle
 - [ ] Implementation (not started)
 - [x] [Discussion](https://github.com/fsharp/fslang-design/pull/870)
 
@@ -77,10 +77,19 @@ FSharp.Core gets one more hidden public type. Its public surface continues to di
 
 # Compatibility
 
-- This is not a breaking change. The new type and method are hidden.
+- This change is binary compatible. Recompiled C# code can select a different overload or get error CS0121, as after FS-1145:
+
+  ```csharp
+  void M(KeyValuePair<string, int>[] x);
+  void M(FSharpMap<string, int> x);
+  void N(IEnumerable<KeyValuePair<string, int>> x);
+  void N(FSharpMap<string, int> x);
+
+  M([]); // before: the array overload; after: error CS0121
+  N([]); // before: the IEnumerable overload; after: the FSharpMap overload
+  ```
 - `Map [ ... ]` and the `Map` module MUST keep their meaning. `Set [ ... ]` kept its meaning after FS-1145.
 - F# compilers before FS-1342 ignore the attribute.
-- C# code that uses the builder fails with `MissingMethodException` on an earlier FSharp.Core, as for every FSharp.Core addition.
 
 # Interop
 
@@ -95,11 +104,11 @@ None.
 
 ## Tooling
 
-Completion does not show the hidden type or its method.
+F# completion does not show the hidden type or its method. C# completion can show them.
 
 ## Performance
 
-`Create` adds n items in O(n log n) time, with no intermediate collection. Code that compiles today does not change.
+`Create` adds n items in O(n log n) time, with no intermediate collection.
 
 ## Scaling
 
