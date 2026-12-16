@@ -114,7 +114,7 @@ The compiler recognizes these methods only when the assembly that defines `Syste
 
 For `__runtimeAsyncReturn e`:
 
-- The checker checks the application as an application of an ordinary function of type `'T -> Task<'T>`. Thus the expected type gives `'T` before the checker checks `e`.
+- The checker checks the application as an application of an ordinary function of type `'T -> Task<'T>`. Thus the expected type gives `'T` before the checker checks `e` ([#21133](https://github.com/dotnet/fsharp/pull/21133)).
 - `__runtimeAsyncReturnValueTask` has the type `'T -> ValueTask<'T>`. The `Unit` forms have the types `unit -> Task` and `unit -> ValueTask`.
 - The pipe form `e |> __runtimeAsyncReturn` is also a marker.
 
@@ -423,9 +423,9 @@ Not applicable.
 | Callbacks that a branch selects | [#20647](https://github.com/dotnet/fsharp/pull/20647) | Merged |
 | Sequences: awaits in `try/with`, guard for pending moves | [#20655](https://github.com/dotnet/fsharp/pull/20655) | Merged |
 | `Await` of a `Task<'T>` upcast to `Task` | [#20726](https://github.com/dotnet/fsharp/pull/20726) | Merged |
-| Expected type reaches the marker argument | Not yet opened | Local branch |
 | `ExceptionDispatchInfo` rethrow, no allocation, FS3926 | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Open |
 | FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Draft |
+| Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Draft |
 | No inlining of runtime-async methods into callers, FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
 
 # Unresolved questions
