@@ -195,31 +195,31 @@ The compiler does not export a method whose body is a marker as an inline defini
 
 ## Exception handling
 
-The runtime does not permit a suspension in a `catch`, filter, `finally` or `fault` block. The compiler rewrites each `try` whose handler, guard or compensation contains a suspension after inlining. Other `try` expressions keep IL exception handling. The rewrite has the semantics of this code, where `rethrow` is `ExceptionDispatchInfo.Capture(pending).Throw()`:
+The runtime does not permit a suspension in a `catch`, filter, `finally` or `fault` block. The compiler rewrites each `try` whose handler, guard or compensation contains a suspension after inlining. Other `try` expressions keep IL exception handling. The rewrite has the semantics of this code ([#20870](https://github.com/dotnet/fsharp/pull/20870)):
 
 ```fsharp
 // try body with pat -> handler
 let mutable pending: exn = null
 let mutable result = Unchecked.defaultof<_>
 try result <- body with e -> pending <- e
-if isNull pending then result
-else
-    match pending with
-    | pat -> handler            // reraise () in handler is rethrow
-    | _ -> rethrow; Unchecked.defaultof<_>
+match pending with
+| null -> result
+| pat -> handler
+| _ -> ExceptionDispatchInfo.Capture(pending).Throw(); result     // Throw does not return
 
 // try body finally compensation
 let mutable pending: exn = null
 let mutable result = Unchecked.defaultof<_>
 try result <- body with e -> pending <- e
 compensation
-if isNull pending then result else rethrow; Unchecked.defaultof<_>
+if not (isNull pending) then ExceptionDispatchInfo.Capture(pending).Throw()
+result
 ```
 
 Results of the rewrite:
 
 - A handler and its guard run after the protected block exits. Thus inner `finally` blocks run before the guard, which is the usual order for F#. With `--generate-filter-blocks`, a suspending guard also runs at this time, not in the first pass of exception dispatch. It runs once.
-- A rethrown exception is the same object. It keeps its original stack trace, with an added dispatch boundary ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
+- `reraise ()` in `handler` also becomes `ExceptionDispatchInfo.Capture(pending).Throw()`. The exception is the same object. It keeps its original stack trace, with an added dispatch boundary ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
 - The rewrite allocates nothing when the body succeeds ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
 - The result type of a rewritten `try` MUST NOT be a byref or byref-like type. The compiler reports FS3926 at the `try` ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
 
