@@ -55,7 +55,7 @@ The case form `ident ':' uncurried-sig` is for FSharp.Core only and does not cha
 2. The compiler MUST NOT emit the attribute on a backing field, or on a parameter of a generated member such as `New<Case>`.
 3. The compiler MUST accept the explicit target `property:`, which has no effect, and MUST report an error for any other explicit target.
 4. The compiler MUST report an error for an attribute type whose `AttributeUsage` does not include `AttributeTargets.Property`.
-5. The compiler MUST NOT change construction, pattern matching, comparison or printing because of these attributes.
+5. The compiler MUST NOT change construction, pattern matching, comparison or printing because of these attributes. As on a record field, `CompiledName` does not rename the property.
 6. For the access `e.field` on an exception, the compiler MUST check the attributes of the field as it does for a record field: `Obsolete`, `Experimental` and `CompilerMessage` give their diagnostics.
 
 ```fsharp
@@ -74,7 +74,7 @@ let f (e: ParseError) = e.position             // warning FS0044
 A struct union has one CLI type for all cases, so fields of different cases that have the same name share one property. Today, the fields can share only when they have the same type (§8.8). The generated names `Item`, `Item1`, and so on are included. This RFC adds a condition from the [suggestion discussion](https://github.com/fsharp/fslang-suggestions/issues/684#issuecomment-4565114924):
 
 1. The fields can share only when they also have the same attribute list: the same attributes in the same order. The compiler MUST report an error for fields with the same name that cannot share.
-2. Two attributes are the same when they have the same attribute type and the same constructor arguments and named arguments, in the same order, with identical constant values (arrays are compared by element).
+2. Two attributes are the same when they have the same attribute type and the same constructor arguments and named arguments, in the same order: constants by value, `typeof` and `typedefof` by type, and arrays by element.
 3. Rule 1 applies separately to the signature file and to the implementation file.
 4. The compiler MUST emit the list once on the shared property.
 
@@ -92,7 +92,7 @@ type S =
 
 ## Other language features
 
-Quotations, SRTP constraints and type providers do not observe these attributes.
+SRTP constraints and type providers do not observe these attributes. A quotation reads a field through a `PropertyGet` of the property that has these attributes.
 
 # Changes to the F# spec
 
@@ -157,5 +157,5 @@ Not applicable.
 # Unresolved questions
 
 - The suggestion names union case fields only. Are exception fields in scope?
-- The suggestion discussion [asked](https://github.com/fsharp/fslang-suggestions/issues/684#issuecomment-4573142687) whether an attribute goes on the field, the property or both. Only the suggester answered: the property. Do maintainers accept the errors of [Target](#target) rules 3 and 4?
+- T-Gro [asked](https://github.com/fsharp/fslang-suggestions/issues/684#issuecomment-4573142687) whether an attribute goes on the field, the property or both. Only the RFC author answered: the property. Do maintainers accept the errors of [Target](#target) rules 3 and 4?
 - Should `Obsolete`, `Experimental` and `CompilerMessage` on a field also give a diagnostic where F# code names the field in a pattern or in a constructor call ([Target](#target) rule 6 covers only `e.field`)?
