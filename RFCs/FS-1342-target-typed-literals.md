@@ -1,193 +1,147 @@
-# F# RFC FS-1342 - Contextual target typing for numeric and collection literals
+# F# RFC FS-1342 - Contextual numeric and collection literals
 
-The design suggestion [Type inference for literals](https://github.com/fsharp/fslang-suggestions/issues/1421) is approved in principle. This RFC is the focused successor to [#800](https://github.com/fsharp/fslang-design/pull/800) and contains only levels 1–2 approved by its [design review](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596).
-
-- [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1421)
-- [x] Approved in principle
+- [x] [Suggestion #1421](https://github.com/fsharp/fslang-suggestions/issues/1421)
+- [x] [Approved in principle, #800 section a, levels 1–2](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596)
 - [ ] Implementation
-- [ ] [Discussion](https://github.com/fsharp/fslang-design/discussions/FILL-ME-IN)
+- [ ] Discussion
 
 # Summary
 
-Allow an unsuffixed numeric literal or eligible bracket expression to use a fully known target type when it is:
-
-1. an argument to a CLI method, constructor, indexer, property setter, or known delegate invocation; or
-2. checked under an explicit type annotation.
+Extend [FS-1093](../FSharp-6.0/FS-1093-additional-conversions.md) with a last-resort conversion for literals with a known target type.
 
 ```fsharp
 type Texture =
     static member Upload(data: System.ReadOnlySpan<byte>, opacity: float32) = ()
 
-Texture.Upload([0; 64; 128; 255], 0.75)
-
-let kind: byte = 3
-let data: byte array = [0; 64; 128; 255]
+Texture.Upload([0; 255], 0.75)
+let data: byte array = [0; 255]
 ```
 
 # Motivation
 
-At .NET API boundaries, F# callers must often restate an already known parameter type with numeric suffixes, array syntax, span conversion, or collection factories. Contextual construction removes that ceremony and can avoid an intermediate F# list while retaining compile-time numeric range checks.
-
-The restricted contexts preserve local reasoning and existing inferred signatures.
+`op_Implicit` needs a source value. Reading the literal directly lets the compiler range-check bytes and build a span without allocating a list.
 
 # Detailed design
 
-## Context and ordering
+## Context and checking order
 
-A target is **fully known** when no unresolved inference variable relevant to the conversion remains. The literal cannot itself determine a generic argument. Outside the two entry points in the summary, current defaults and inference apply; no literal constraint or backwards inference is introduced.
+1. At a .NET method, constructor, indexer, property setter or known delegate invocation, use the parameter type for positional, named and supplied optional arguments.
+2. At an explicit expression, binding or return annotation, use the annotated type.
 
-For a non-overloaded target, first check the expression using current F# rules, including [FS-1093](../FSharp-6.0/FS-1093-additional-conversions.md). Attempt contextual literal conversion only if that fails.
+Either target propagates through parentheses and result branches of `if`, `match` and `try`. It stops at local bindings, lambdas, calls, pipelines, computation expressions and operators. Ordinary curried F# application supplies no target.
 
-For an overloaded call:
+Check ordinary conversions first, including upcasts, `int32` to `int64`, `nativeint` or `float`, and `op_Implicit`. Keep successful checks. If **any** overload applies, retain the ordinary winner or ambiguity. Thus `M(1)` still selects `M(int64)` over `M(byte)`.
 
-1. **Phase A:** determine applicability and the winner with current rules only. If any candidate is applicable, finish without contextual conversions.
-2. **Phase B:** otherwise infer generic arguments from explicit type arguments and non-contextual arguments, discard candidates whose literal target remains unknown, and check the rest contextually.
+Otherwise retry only the mismatches. For each candidate, the signature, explicit type arguments and non-contextual arguments must fully determine the literal's target. Thus `M([1])` cannot supply `'T` for `M(ReadOnlySpan<'T>)`.
 
-Thus the feature does not replace an overload or conversion selected by an existing valid program.
+No new constraint participates in generalization or statically resolved type parameter lookup. Without context `1`, `1.0` and `[1]` still give `int`, `float` and `int list` regardless of later uses.
 
-Context from an annotation may pass through parentheses and result branches of `if`, `match`, and `try`. It does not cross a local binding, lambda, call, pipeline, computation expression, or operator application. Ordinary curried F# function application is outside the first version.
+## Numbers
 
-```fsharp
-let ratio: float32 = 1 / 2             // operands use current rules
-let ratio2: float32 = (1.0f / 2.0f)
-```
+Expand aliases. Only unsuffixed literals qualify.
 
-## Numeric literals
+| Form | Targets |
+| --- | --- |
+| Integer or floating point | `float32`, `float`, `decimal` |
+| Integer only | `sbyte`, `byte`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `nativeint`, `unativeint`, `bigint` |
 
-Eligible syntax is an unsuffixed integer-form or floating-point-form literal, including existing bases, exponents, and separators. An adjacent unary sign participates in range checking. A suffix fixes the source type and disables contextual reparsing.
+Parse the original digits, separators, exponent and adjacent unary sign for the target before diagnosing overflow. Apply its explicit literal rules for range, rounding, underflow and units of measure. `-128` fits `sbyte`. `256` and `-1` fail for `byte` at compile time.
 
-| Source form | Direct contextual targets | Current default |
-| --- | --- | --- |
-| Integer form | `sbyte`, `byte`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `nativeint`, `unativeint`, `bigint`, `float32`, `float`, `decimal` | `int32` |
-| Floating-point form | `float32`, `float`, `decimal` | `float` |
+For binary, octal and hexadecimal integers use the target's signed or unsigned rules, or the equivalent base-ten value for `bigint`, floating point and `decimal`. Floating-point bit patterns still require a suffix.
 
-Transparent aliases use their underlying intrinsic type. The compiler parses directly for the target and reuses the corresponding suffixed literal's rounding, overflow, underflow, constant generation, and units-of-measure rules. No runtime narrowing conversion is emitted.
+Contextual `bigint` uses FSharp.Core's `NumericLiteralI` translation for the corresponding `I` literal and cannot be a .NET constant. No other `NumericLiteralX` lookup, nullable lifting, enum construction or chaining through `op_Implicit` is added. Annotated `[<Literal>]` bindings require valid literal types. Numeric patterns are unchanged.
 
-```fsharp
-let ok: byte = 255
-let error: byte = 256 // compile-time range error
-```
+## Collections
 
-The first version adds no direct construction for enums, nullable types, `Half`, `Int128`, `UInt128`, `NFloat`, `Complex`, `Rune`, `INumberBase<_>`, `NumericLiteralX`, or a multi-step numeric-plus-`op_Implicit` path. Existing conversions to such types remain available.
+Allow `[]` and bracket lists of elements, `yield` and `yield!` under the existing [implicit yield rules](../FSharp-4.7/FS-1069-implicit-yields.md). Ranges, collection-level bindings and control flow such as `for` retain their current meaning. Even `[]` requires a unique element type `T`.
 
-An explicitly typed `[<Literal>]` binding may use the rule when its target is otherwise a valid CLI literal type. Literal patterns are unchanged.
+| Target | Construction |
+| --- | --- |
+| `T array`, `Span<T>`, `ReadOnlySpan<T>` | One-dimensional storage, fresh when writable |
+| Type with `CollectionBuilderAttribute` | Call the named factory once after collecting the elements |
+| Constructible enumerable | Construct once before evaluating elements, then `Add` each value as it arrives |
+| `ICollection<T>`, `IList<T>` | A fresh `System.Collections.Generic.List<T>` |
+| `IEnumerable<T>`, `IReadOnlyCollection<T>`, `IReadOnlyList<T>` | As if by `System.Array.AsReadOnly` on a private array |
 
-## Collection expressions
+For builders and constructible targets, `T` is the iteration variable type in an F# `for ... in` over the target. Check elements against `T` recursively. The iteration type of each `yield!` source must convert to `T` by ordinary rules.
 
-### Syntax and targets
+**Builders** take precedence over `Add`. Consider only accessible static methods declared directly on the non-generic builder class or struct. Filter by the attribute's method name and the target's generic arity. Apply the target's type arguments in order. Exactly one method must take a single `ReadOnlySpan<T>` by value and return a result convertible to the target by identity, implicit reference or boxing. An invalid builder is an error.
 
-The eligible bracket forms contain only:
+**Constructible classes or structs** must implement `System.Collections.IEnumerable` and have an accessible parameterless constructor. Prefer an applicable `capacity: int` constructor for statically known length. Non-empty input requires an accessible instance or extension `Add` applicable to one `T`.
 
-- `[]`;
-- expression elements, with optional `yield`;
-- spread elements written `yield!`.
-
-Ranges and collection-level `for`, `while`, `let`, `use`, `try`, `if`, or `match` retain their current list/sequence-expression meaning.
-
-An eligible expression may target:
-
-1. a one-dimensional array;
-2. `Span<T>` or `ReadOnlySpan<T>`;
-3. a type with a valid `CollectionBuilderAttribute`;
-4. a class or struct implementing `System.Collections.IEnumerable`, with an accessible applicable parameterless constructor and, for non-empty input, an accessible applicable instance or extension `Add`;
-5. `IEnumerable<T>`, `IReadOnlyCollection<T>`, `IReadOnlyList<T>`, `ICollection<T>`, or `IList<T>`.
-
-Existing list construction remains available through ordinary checking. Multidimensional arrays and nullable lifting are outside the first version.
-
-Each target supplies one element type `T`. Expression elements are checked against `T`; a spread's iteration type must convert to `T`. Numeric and nested collection elements may themselves be contextual. The empty form requires a target that determines `T`.
-
-Source elements and `yield!` expressions are evaluated exactly once from left to right. Each `yield!` source is fully enumerated, including any required enumerator disposal, before the next element or `yield!` expression is evaluated. Counting, buffering, and capacity optimizations must preserve this order and its observable effects and exceptions.
+Evaluate each element or spread source once, left to right. Finish enumerating each `yield!`, including required disposal, before the next expression. Unknown lengths are allowed. Counting and buffering must preserve effects, exceptions and aliasing.
 
 ```fsharp
 let shared = [|0|]
 let mutate n = shared[0] <- n; shared
-let values: int array = [yield! mutate 1; yield! mutate 2]
-// [|1; 2|], not [|2; 2|]
+let values: int array = [yield! mutate 1; yield! mutate 2] // [|1; 2|]
 ```
 
-### Builders and constructible targets
+## Escape scope
 
-A `CollectionBuilderAttribute` target follows the .NET collection-expression contract. Its named builder type must be a non-generic class or struct with exactly one accessible directly declared static method whose generic arity matches the target, whose only parameter is `ReadOnlySpan<E>`, and whose return converts by identity, reference, or boxing conversion to the target. `E` must be the target iteration type.
+Every directly constructed span is scoped to its enclosing declaration block, even for empty or constant input. Allow local use and direct calls. Reject return, capture or storage beyond the block regardless of backing storage.
 
-A constructible target is created once, preferring an applicable `capacity: int` constructor when length is known and otherwise using the parameterless constructor; selected `Add` calls then receive elements in order. Mutable interface targets use `List<T>`. Non-mutable listed interfaces use an existing or synthesized implementation with the observable read-only behavior required by the .NET collection-expression contract.
+For byref-like results, apply [FS-1053](../FSharp-4.5/FS-1053-span.md) to a builder call with that block-scoped span, or take the narrowest scope allowed by the constructor and all `Add` calls.
 
-### Arrays, spans, and escape scope
+## Overload ties
 
-Known- and unknown-length expressions are valid. The compiler may use static data, inline or stack storage, a growable buffer, or a heap array, provided it preserves target mutability, source evaluation, effects, exceptions, and aliasing. No stack allocation is guaranteed and no intermediate F# list is semantically required.
+After ordinary better-member rules, compare arguments, recursively comparing elements and spread conversions. A candidate must be better on at least one argument and worse on none to win a comparison.
 
-For byref-safety analysis, a collection converted directly to `Span<T>` or `ReadOnlySpan<T>` has the containing declaration block as its safe-to-escape scope, independent of the chosen backing storage. It may be used for a direct call or within that block, but cannot be returned, captured, or stored beyond it.
+- Prefer a number's default type. Between other numeric targets prefer the source of a one-way implicit conversion. `M(byte)` and `M(uint16)` alone leave `M(1)` ambiguous.
+- For equal element types prefer `ReadOnlySpan<T>` to `Span<T>` and either span to an array or listed interface. Between non-span targets prefer the source of a one-way implicit conversion.
 
-For another byref-like target created through a collection builder, compute the scope as for an invocation of that create method with the constructed `ReadOnlySpan<E>` argument. Existing byref-like restrictions then apply. Lowering choices must not widen or narrow the source-level escape permission.
+Require a unique winner over all rivals.
 
-### Quotations and reflected definitions
+## Quotations
 
-Contextual selection occurs before quotation construction.
-
-- A contextual numeric literal is quoted as the existing constant expression for its selected intrinsic type.
-- A non-byref-like contextual collection is quoted using existing array, binding, constructor, `Add`, and builder-call forms for the selected construction, preserving evaluation order and fresh-object semantics.
-- A contextual collection whose result is byref-like, including direct span targets, is rejected in explicit quotations and `[<ReflectedDefinition>]` in the initial implementation.
-
-No target-neutral collection quotation node is introduced, and the compiler must not retarget an expression merely to make it quotable.
-
-## Phase-B overload preferences
-
-After ordinary better-member rules, compare contextual conversions as follows.
-
-For numeric literals, retaining the current default type is better than selecting a different intrinsic type. Between two non-default targets, use an existing better-conversion-target relation when one exists; otherwise the call is ambiguous.
-
-For collections, compare every element conversion. One candidate is better only if it is no worse for all elements and better for at least one. If element types are identical, `ReadOnlySpan<T>` is better than `Span<T>`, and either span is better than an array or listed array-interface target. Between non-span targets, an unambiguous implicit conversion from one target to the other can make the former better. Otherwise neither is better.
-
-Diagnostics list the contextual target for each ambiguous candidate.
+Select the target before quoting. Quotations and `[<ReflectedDefinition>]` use the selected numeric literal's existing form, including the `I` call for `bigint`. Reject contextual collections with byref-like results. Otherwise quote the selected construction with existing arrays, bindings, loops, disposal, constructors and calls. A factory's span argument can wrap a fresh array. Preserve order and freshness without retargeting.
 
 # Changes to the F# spec
 
-- **Expression checking and method application:** add the contextual mode, propagation boundary, and two-phase ordering in [Context and ordering](#context-and-ordering).
-- **Numeric literals:** add direct target parsing for the table above without changing lexical grammar.
-- **Collection expressions:** adopt the syntax, target, construction, ref-safety, and quotation contracts above.
-- **Inference:** add no constraint form, generalization rule, or inferred signature.
-- **FSharp.Compiler.Service:** expose the selected target, element type, overload, and construction members.
+Extend expression checking (§6.1), constants and lists (§§6.3.1, 6.3.3, 6.3.13), quotations (§6.8) and method application (§14.4).
 
 # Drawbacks
 
-A literal can denote more than one representation when its target is external to the syntax. Direct CLI calls and ordinary F# function calls are initially asymmetric. Extracting a literal into an unannotated binding may require adding the target annotation. Compiler, tooling, quotation, overload, and ref-safety implementations gain new cases, and concise collection syntax can still invoke allocating or effectful builders.
+Extracting a literal into a binding can require an annotation. Brackets can hide effectful constructors or builders.
 
 # Alternatives
 
-- Keep suffixes and factories: explicit but retains interop ceremony and possible intermediate collections.
-- Use only `op_Implicit`: cannot provide direct target parsing for every narrowing literal and can allocate before conversion.
-- Add generic literal constraints or backwards inference: changes generalization, diagnostics, tooling, and existing signatures; rejected in the review of #800.
-- Add new collection syntax: avoids contextual brackets but adds another notation and loses adaptation of idiomatic F# syntax.
-- Prefer new span overloads over existing candidates: can change behavior; Phase A instead preserves current programs.
-- Support only arrays and spans: omits standard builder-backed immutable and domain collections.
+Explicit factories handle full sequence expressions. Moving interface mappings into FSharp.Core would require a discovery rule because that library cannot attach builder attributes to framework interfaces.
 
 # Prior art
 
-C# has constant-expression numeric conversions, target-typed collection expressions, `CollectionBuilderAttribute`, ref-safety rules, and element-based better-conversion rules. FS-1093 establishes F#'s last-resort type-directed conversion model.
+[C# collection expressions](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-12.0/collection-expressions.md) supply the construction protocols.
 
 # Compatibility
 
-The fallback ordering in [Context and ordering](#context-and-ordering) makes previously invalid annotated or call-site forms valid without changing an existing winner. Produced assemblies use existing CLI constants, arrays, spans, constructors, and calls, so older compilers can consume them, subject to their target frameworks, and no FSharp.Core dependency is added.
-
-A later overload can change or make ambiguous a call already relying on Phase B, as with other overload versioning. The feature should initially be gated by the corresponding preview language version.
+Initially require `--langversion:preview`. Older compilers reject the added cases. New overloads can change calls that rely on contextual checking.
 
 # Interop
 
-The numeric targets and collection protocols are standard CLI/.NET types and metadata. Builders and `Add` methods may be authored in any CLI language; no F#-specific construction protocol is required.
+Older tools can consume the emitted .NET operations on a compatible framework. No FSharp.Core addition is required.
 
 # Pragmatics
 
-## Diagnostics and tooling
+## Diagnostics
 
-Diagnostics distinguish unknown targets, numeric range or form errors, incompatible elements or spreads, invalid builders, Phase-B ambiguity, and byref escape violations. Successful contextual conversion is silent by default; an optional warning, disabled by default, may flag a call-site numeric target different from its default or a call-site bracket expression constructing a non-list target. Explicit annotations do not warn, and existing FS-1093 warning behavior is unchanged. FSharp.Compiler.Service exposes the selected conversion and construction. Hover reports the contextual representation; navigation can target a builder; extraction refactorings preserve the necessary annotation.
+Identify missing targets, invalid numbers, elements, spreads, builders and escapes. Show competing targets on ambiguity. Keep FS-1093 warnings. For new conversions, an opt-in warning flags non-default numeric or non-list collection targets at call sites. Explicit annotations suppress it.
 
-## Performance and scaling
+## Tooling
 
-Numeric conversion is compile-time only. Collection construction is linear in produced elements, subject to spread enumerators and builders. Phase B runs only after ordinary candidate checking fails; implementations should cache candidate conversion and builder validation.
+FSharp.Compiler.Service exposes targets, element types, overloads and construction members for hover and navigation. Preserve annotations on extraction.
+
+## Performance
+
+Numbers need no runtime narrowing. Collection work is linear in elements consumed plus user code. Stack allocation is optional.
+
+## Scaling
+
+Cache conversions and builder checks per target. Compare tied candidates pairwise.
 
 ## Culture-aware formatting/parsing
 
-Numeric source parsing and collection construction are culture-invariant.
+Numeric parsing remains culture-invariant.
 
 # Unresolved questions
 
-Separate proposals may consider ordinary F# function application, ranges and the wider sequence-expression grammar, nullable lifting, and additional intrinsic numeric targets.
+Should FSharp.Core supply the interface factories? Should targets beyond the [approved array example](https://github.com/fsharp/fslang-suggestions/issues/1421#issuecomment-3852444740) move to a separate RFC for [#1086](https://github.com/fsharp/fslang-suggestions/issues/1086)?
