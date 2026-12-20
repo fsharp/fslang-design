@@ -1,130 +1,112 @@
-# F# RFC FS-1344 - `Deconstruct` method support in tuple patterns
+# F# RFC FS-1344 - `Deconstruct` in tuple patterns
 
-The design suggestion [Support C#-style Deconstruct method based pattern matching](https://github.com/fsharp/fslang-suggestions/issues/751) is approved in principle. This RFC is the focused successor to section **h** of [#800](https://github.com/fsharp/fslang-design/pull/800), as requested by its [design review](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596).
-
-- [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/751)
-- [x] Approved in principle
+- [x] [Suggestion #751](https://github.com/fsharp/fslang-suggestions/issues/751)
+- [x] [Approved in principle, #800 section h](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596)
 - [ ] Implementation
-- [ ] [Discussion](https://github.com/fsharp/fslang-design/discussions/FILL-ME-IN)
+- [ ] Discussion
 
 # Summary
 
-When the input of an ordinary tuple pattern is already known to have a non-tuple type, allow the pattern to use a compatible instance or extension `Deconstruct` method.
+Allow an ordinary tuple pattern to call `Deconstruct` on a known non-tuple input.
 
 ```fsharp
 type Person(name: string, age: int) =
-    member _.Deconstruct(nameResult: string outref, ageResult: int outref) =
-        nameResult <- name
-        ageResult <- age
+    member _.Deconstruct(n: string outref, a: int outref) =
+        n <- name
+        a <- age
 
 let name, age = Person("Ada", 36)
 ```
 
-The feature adds no new syntax. The unannotated `let` example is intended behavior; its checking order remains an [unresolved question](#unresolved-questions).
-
 # Motivation
 
-F# already presents .NET `out` parameters as tuple returns, so the method above can be consumed explicitly:
-
-```fsharp
-let name, age = person.Deconstruct()
-```
-
-The proposal lets an existing .NET decomposition contract participate directly in nested patterns, without requiring a type-specific active-pattern adapter. It is especially useful for C# records, which synthesize `Deconstruct`.
+Today `let name, age = person.Deconstruct()` gets a tuple from omitted `out` arguments. Using the same method inside a pattern avoids an adapter. For example, `for (key, value) in dictionary do ...` could use `KeyValuePair.Deconstruct` as an alternative to the `KeyValue` active pattern.
 
 # Detailed design
 
-## Pattern selection
+## Input type
 
-For an ordinary tuple pattern with at least two components, apply the first matching case:
+For an ordinary pattern `(p1, ..., pn)` of arity two or more, use the input type known at that point.
 
-1. **Input shape unresolved:** constrain it to an F# reference tuple, as today. Do not defer or revisit this choice.
-2. **Known tuple, reference or struct:** use existing tuple semantics and arity checking.
-3. **Known non-tuple type:** select a valid `Deconstruct` method with the pattern arity, then match its outputs against the component patterns.
-
-The explicit `struct (...)` form remains a struct-tuple pattern and never invokes `Deconstruct`. Component annotations do not help select a method; they are checked only after selection.
+1. Keep existing checking for reference and struct tuples, including arity errors.
+2. For a known non-tuple, look up `Deconstruct`. A bound such as `#Person` or `'T when 'T :> Person` suffices.
+3. Otherwise infer a reference tuple. No deferred member constraint or inference from later uses is added.
 
 ```fsharp
-let pair (x, y) = x, y                    // unchanged tuple inference
-let show ((name, age): Person) = name     // Deconstruct is eligible
+let pair (x, y) = x, y // tuple inference
+let ageOf ((_, age): Person) = age
+let names (people: Person list) =
+    for (name, _) in people do printfn "%s" name
+    people |> List.map (fun (name, _) -> name) // known lambda input
+let first (p: Person option) =
+    match p with Some (name, _) -> name | None -> ""
+let ofObj (o: obj) =
+    match o with :? Person as (name, _) -> name | _ -> ""
 ```
 
-## Eligible methods and overload resolution
+Explicit `struct (...)` still requires a struct tuple. Match a deconstructed lambda parameter as one input. Tupled member parameters, union and exception cases and active patterns keep their arity rules.
 
-A candidate must:
+## Non-recursive `let`
 
-- have compiled name `Deconstruct` (provisional; see [Unresolved questions](#unresolved-questions));
-- be an accessible applicable instance or extension method;
-- return CLI `void`;
-- have exactly one `out` parameter per component, excluding an extension receiver.
+Keep pattern-first checking. For a .NET `Dictionary`, the pair in `let found, value = dict.Remove key` selects `Remove(key, out value)`. The call alone selects `Remove(key): bool`.
 
-Ordinary instance, inheritance, accessibility, generic, and extension lookup rules apply. Instance members take their normal precedence over extensions.
+Only retry an unannotated tuple of variables or wildcards when the tuple expectation rules out every result. Discard the failed constraints and check the right-hand side once without that expectation. Accept only an unambiguous non-tuple result with a valid decomposition, as in the `Person` binding. Otherwise retain the original error. Never retry an ambiguous tuple-producing call.
 
-The compiler supplies fresh synthetic output locations. Receiver information and independently fixed generic arguments may determine applicability; component patterns do not. Therefore same-arity overloads that differ only in output types are ambiguous, and a generic type parameter occurring only in outputs cannot be inferred.
+## Method selection
 
-## Runtime semantics
+Use ordinary instance and extension lookup by F# name, as for `GetEnumerator`. Optional F# extensions compiled as `Type.Deconstruct` qualify. Require an accessible method returning .NET `void` with exactly one `out` parameter per component and no others except an extension receiver. This excludes optional, caller-info and `ParamArray` inputs.
 
-For each logical test of a selected pattern:
+Apply normal instance precedence and overload rules using only the receiver and independently fixed type arguments. Output-only type parameters cannot be inferred. Overloads differing only in output types are ambiguous even with component annotations. A parameterless `Deconstruct()` returning an actual tuple still requires an explicit call.
 
-1. evaluate the input once;
-2. invoke the method once, using ordinary virtual or extension dispatch;
-3. store each output in a fresh location;
-4. test the corresponding component patterns.
+## Matching and quotations
 
-Nested patterns and guards keep their existing semantics. A thrown exception propagates; it is not a failed match. A null instance receiver has ordinary instance-call behavior, while an extension receives the null value normally. The pattern compiler may share an extraction only where this preserves observable call count, effects, and exception behavior.
+Evaluate the input once. Each call uses ordinary instance or extension dispatch and fresh output locations. Match outputs against component patterns in order. Extraction is total for exhaustiveness checking, though nested patterns and guards can fail. Exceptions propagate. A null receiver follows ordinary instance-call rules or passes directly to an extension.
 
-A selected decomposition is total at the extraction layer: partiality comes only from nested patterns. APIs requiring fallible extraction should use an active pattern or `Try...` operation.
+As for [active patterns (§7.2.3)](https://fsharp.github.io/fslang-spec/patterns/#723-active-patterns), call only when required by a left-to-right, top-to-bottom reading. The call count per input is implementation-dependent. The clauses `| ("Ada", _) -> 1` and `| (_, 36) -> 2` may share an extraction.
 
-## Quotations and reflected definitions
-
-Explicit quotations and `[<ReflectedDefinition>]` use the same method selection. Their representation is the existing quotation lowering for an explicit call with omitted `out` arguments—fresh output locations, one method call, and subsequent matching—not an opaque `Deconstruct`-pattern or tuple-conversion node.
-
-The quoted form must preserve dispatch, invocation count, output order, and exceptions. If the current quotation representation cannot express a required byref temporary or call, compilation rejects the quotation rather than dropping, duplicating, or replacing the operation.
-
-## Exclusions
-
-This RFC does not add zero- or one-output patterns, named output subpatterns, property/field extraction, dynamic `ITuple` lookup, `op_Implicit` tuple conversion, or a generic “deconstructable” constraint.
+Quotations and `[<ReflectedDefinition>]` reject a selected decomposition with FS0462, as they do for an explicit call with omitted `out` arguments.
 
 # Changes to the F# spec
 
-- **Tuple patterns and inference:** add the ordered selection in [Pattern selection](#pattern-selection).
-- **Member lookup and pattern compilation:** add the candidate and runtime rules above.
-- **Quotations:** use the contract in [Quotations and reflected definitions](#quotations-and-reflected-definitions).
+Extend pattern checking and compilation (§7), value bindings (§14.6.3) and quoted expressions (§6.8) as above. Use §14.4 for calls.
 
 # Drawbacks
 
-Ordinary tuple syntax can now invoke user code when its input type is known, so effects are less visible than with an active pattern. Same-arity overload additions can also make source ambiguous. Conversely, preserving tuple inference for unknown inputs means the syntax cannot define a generic function over all deconstructable values.
+A familiar pattern can run user code. Relying on side effects makes matches fragile.
 
 # Alternatives
 
-- Require `Deconstruct(p1, p2)`: makes invocation explicit but adds a special pattern form and is less idiomatic for positional .NET APIs.
-- Require active patterns: explicit and more general, but forces one adapter per foreign type.
-- Add a deferred constraint: enables generic use but changes inference, generalization, diagnostics, and tooling; this broader direction was rejected in the review of #800.
-- Use `op_Implicit` or `ITuple`: changes expression typing or introduces dynamic behavior instead of consuming the established static extraction contract.
+A named active pattern makes effects explicit but needs an adapter per type and arity. A tuple conversion would also affect expressions.
 
 # Prior art
 
-C# deconstruction and positional patterns use instance or extension `Deconstruct` methods with `out` parameters. C# records synthesize such methods. F# active patterns remain the general facility for custom, partial, or named matching.
+C# positional patterns consume `Deconstruct` methods synthesized for positional records.
 
 # Compatibility
 
-The ordered selection in [Pattern selection](#pattern-selection) supplies a new interpretation only where current tuple checking cannot apply. Its application to unannotated `let` bindings must resolve the checking-order question below before source compatibility can be established for that case. Compiled code contains ordinary method calls and locals, so older compilers reject the new source interpretation but can consume produced assemblies. A later library version can add a competing same-arity method and create ambiguity, as with ordinary overload and extension-method versioning. The feature should initially be gated by the corresponding preview language version.
+Initially require `--langversion:preview`. Older compilers reject the new interpretation but consume the ordinary calls and locals it emits. Adding an overload can make a previously unique decomposition ambiguous.
 
 # Interop
 
-The feature consumes the standard CLI shape used by C# records, hand-written methods, and inherited virtual methods. Optional F# extension eligibility depends on the compiled-name decision below. It requires no FSharp.Core helper or F#-specific metadata.
+The standard .NET method shape needs no FSharp.Core helper or special metadata.
 
 # Pragmatics
 
-## Diagnostics and tooling
+## Diagnostics
 
-Diagnostics identify the static input type and requested arity, and distinguish no method, invalid shape, uninferred generic arguments, and ambiguity. After selection, ordinary nested-pattern diagnostics apply.
+Report input type, arity, missing or malformed methods, uninferred type arguments and ambiguity. Use ordinary pattern diagnostics for the outputs. If `List.map (fun (name, _) -> name) people` discovers `Person` too late, suggest annotating the whole pattern.
 
-FSharp.Compiler.Service exposes the selected method and output types. Hover distinguishes tuple projection from method-backed decomposition; navigation can target the method; refactorings preserve an annotation when removing it would restore tuple inference.
+## Tooling
 
-## Performance and scaling
+FSharp.Compiler.Service exposes the method and output types for hover and navigation. Refactorings must preserve necessary annotations.
 
-A tested occurrence performs one call and creates one temporary per output, subject to semantics-preserving optimization. Candidate search uses ordinary member and extension lookup; pattern compilation otherwise scales as tuple-pattern compilation does today.
+## Performance
+
+Outputs can go directly into locals without allocating a tuple.
+
+## Scaling
+
+Lookup scales with overload count. Repeated retries in nested bindings risk exponential work. Reuse independent checks.
 
 ## Culture-aware formatting/parsing
 
@@ -132,7 +114,4 @@ Not applicable.
 
 # Unresolved questions
 
-Zero/one-output syntax and named positional subpatterns require separate proposals.
-
-- For unannotated nonrecursive `let` bindings, which RHS type information is available before tuple fallback? Current checking starts with the pattern; the `Person` example needs RHS type information first, without losing ordinary tuple patterns' influence on RHS overload resolution.
-- Should ordinary `Deconstruct` lookup also require the compiled name `Deconstruct`? Unrenamed optional F# extensions emit `Type.Deconstruct`, so that additional filter excludes otherwise callable extensions.
+Should the unannotated `let` case permit the extra check above or require an input annotation? The extra check enables the `Person` binding.
