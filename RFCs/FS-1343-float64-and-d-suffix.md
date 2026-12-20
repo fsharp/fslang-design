@@ -1,7 +1,7 @@
 # F# RFC FS-1343 - `float64` and the `d`/`D` literal suffix
 
-- [x] [Suggestion in #800, section e](https://github.com/fsharp/fslang-design/blob/ba77f3c424ca2cded046a2b2b5c114712c7788b9/RFCs/FS-1150-Literal-inferred-types.md#fs-1150e-float64-type-abbreviation-and-d-literal-suffix)
-- [x] [Approved in principle](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596)
+- [x] [Suggestion #1487](https://github.com/fsharp/fslang-suggestions/issues/1487)
+- [x] [Approved in principle](https://github.com/fsharp/fslang-design/pull/800#issuecomment-3852354596) as [section e of #800](https://github.com/fsharp/fslang-design/blob/ba77f3c424ca2cded046a2b2b5c114712c7788b9/RFCs/FS-1150-Literal-inferred-types.md#fs-1150e-float64-type-abbreviation-and-d-literal-suffix)
 - [ ] Implementation
 - [ ] Discussion
 
