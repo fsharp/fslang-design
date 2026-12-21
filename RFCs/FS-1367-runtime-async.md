@@ -221,7 +221,7 @@ Results of the rewrite:
 - A handler and its guard run after the protected block exits. Thus inner `finally` blocks run before the guard, which is the usual order for F#. With `--generate-filter-blocks`, a suspending guard also runs at this time, not in the first pass of exception dispatch. It runs once.
 - `reraise ()` in `handler` also becomes `ExceptionDispatchInfo.Capture(pending).Throw()`. The exception is the same object. It keeps its original stack trace, with an added dispatch boundary ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
 - The rewrite allocates nothing when the body succeeds ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
-- The result type of a rewritten `try` MUST NOT be a byref or byref-like type. The compiler reports FS3926 at the `try` ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
+- The result type of a rewritten `try` MUST NOT be a byref or byref-like type. The compiler reports FS3926 at the `try`. No pull request contains this diagnostic yet.
 
 ## Values that cannot be kept
 
@@ -399,7 +399,7 @@ FS3918 names the suspension method. It does not tell why the compiler did not in
 ## Performance
 
 - **Generated code.** See [Motivation](#motivation).
-- **Compilation.** The analyses run only for code that contains a marker or a suspension. Forced inlining with `--optimize-` adds work for that code. For other code, the only cost is the [#21002](https://github.com/dotnet/fsharp/pull/21002) examination of compiled inline members. It used approximately 0.1% of the time of a FSharp.Core build.
+- **Compilation.** The rewrites run only for code that contains a marker or a suspension. Forced inlining with `--optimize-` adds work for that code. For other code, the compiler scans each file for markers. When the feature is enabled, the optimizer also examines the functions that it can inline. [#21002](https://github.com/dotnet/fsharp/pull/21002) adds an examination of compiled inline members, which used approximately 0.1% of the time of a FSharp.Core build.
 
 ## Scaling
 
@@ -423,7 +423,9 @@ Not applicable.
 | Callbacks that a branch selects | [#20647](https://github.com/dotnet/fsharp/pull/20647) | Merged |
 | Sequences: awaits in `try/with`, guard for pending moves | [#20655](https://github.com/dotnet/fsharp/pull/20655) | Merged |
 | `Await` of a `Task<'T>` upcast to `Task` | [#20726](https://github.com/dotnet/fsharp/pull/20726) | Merged |
-| `ExceptionDispatchInfo` rethrow, no allocation, FS3926 | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Open |
+| `ExceptionDispatchInfo` rethrow, no allocation | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Open |
+| FS3926. Without it, the program can throw `TypeLoadException`. | None | Not posted |
+| Calls to recursive runtime-async functions. Without this fix, the optimizing compiler can hang. | [#21156](https://github.com/dotnet/fsharp/pull/21156) | Draft |
 | FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Draft |
 | Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Draft |
 | No inlining of runtime-async methods into callers, FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
