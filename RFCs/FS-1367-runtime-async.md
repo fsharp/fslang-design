@@ -425,10 +425,10 @@ Not applicable.
 | `Await` of a `Task<'T>` upcast to `Task` | [#20726](https://github.com/dotnet/fsharp/pull/20726) | Merged |
 | `ExceptionDispatchInfo` rethrow, no allocation | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Merged |
 | FS3926. Without it, the program can throw `TypeLoadException`. | None | Not posted |
-| No inlining of runtime-async code from functions that are not `inline`. Without this change, the optimizing compiler accepts more programs, and can hang on a call to a recursive function. | [#21187](https://github.com/dotnet/fsharp/pull/21187) | Draft |
-| `Await` in a loop over an integer range. Without this fix, the optimizing compiler can remove the `Await` call. The result is then incorrect, or the program throws `InvalidProgramException`. | [#21188](https://github.com/dotnet/fsharp/pull/21188) | Draft |
-| FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Draft |
-| Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Draft |
+| No inlining of runtime-async code from functions that are not `inline`. Without this change, the optimizing compiler accepts more programs, and can hang on a call to a recursive function. | [#21187](https://github.com/dotnet/fsharp/pull/21187) | Merged |
+| `Await` in a loop over an integer range. Without this fix, the optimizing compiler can remove the `Await` call. The result is then incorrect, or the program throws `InvalidProgramException`. | [#21188](https://github.com/dotnet/fsharp/pull/21188) | Merged |
+| FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Open |
+| Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Merged |
 | FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
 
 # Unresolved questions
