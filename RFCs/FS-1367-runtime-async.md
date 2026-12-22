@@ -164,7 +164,7 @@ The runtime specification defines the execution of a runtime-async method. In su
 A suspension MUST be in the IL body of a runtime-async method after optimization and lowering. Otherwise, the compiler reports FS3918. There are two exceptions:
 
 - A suspension in an inline value is a template. The compiler checks it at each use site, see [Compiled inline members](#compiled-inline-members).
-- The compiler does not report a suspension in a branch that optimization removes.
+- The compiler does not report a suspension that optimization removes or moves into a body. Examples are a removed branch, and a local function that has one use.
 
 FS3918 applies also to a suspension in a resumable-code state machine, such as `task { }`.
 
@@ -191,7 +191,7 @@ The compiler does not inline a callback in these conditions:
 
 In these conditions, the suspension stays in a closure method and the compiler reports FS3918.
 
-The compiler does not export a method whose body is a marker as an inline definition. It SHOULD NOT inline such a method into a caller in the same assembly, because position 3 then adds a closure method to the caller. [#20918](https://github.com/dotnet/fsharp/pull/20918) implements this.
+The compiler MUST NOT inline a call to a function that is not `inline`, if the function or an argument contains a marker or a suspension. This rule includes members and local functions. Thus inlining by size does not decide whether a suspension is legal ([#21187](https://github.com/dotnet/fsharp/pull/21187)).
 
 ## Exception handling
 
@@ -423,12 +423,12 @@ Not applicable.
 | Callbacks that a branch selects | [#20647](https://github.com/dotnet/fsharp/pull/20647) | Merged |
 | Sequences: awaits in `try/with`, guard for pending moves | [#20655](https://github.com/dotnet/fsharp/pull/20655) | Merged |
 | `Await` of a `Task<'T>` upcast to `Task` | [#20726](https://github.com/dotnet/fsharp/pull/20726) | Merged |
-| `ExceptionDispatchInfo` rethrow, no allocation | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Open |
+| `ExceptionDispatchInfo` rethrow, no allocation | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Merged |
 | FS3926. Without it, the program can throw `TypeLoadException`. | None | Not posted |
-| Calls to recursive runtime-async functions. Without this fix, the optimizing compiler can hang. | [#21156](https://github.com/dotnet/fsharp/pull/21156) | Draft |
+| No inlining of runtime-async code from functions that are not `inline`. Without this change, the optimizing compiler accepts more programs, and can hang on a call to a recursive function. | [#21187](https://github.com/dotnet/fsharp/pull/21187) | Draft |
 | FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Draft |
 | Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Draft |
-| No inlining of runtime-async methods into callers, FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
+| FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
 
 # Unresolved questions
 
