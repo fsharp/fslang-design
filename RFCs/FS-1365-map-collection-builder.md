@@ -5,7 +5,7 @@ This RFC covers the detailed proposal for this suggestion.
 
 - [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1480)
 - [x] Approved in principle
-- [ ] Implementation (not started)
+- [ ] [Implementation](https://github.com/dotnet/fsharp/pull/21264) (in review)
 - [x] [Discussion](https://github.com/fsharp/fslang-design/pull/870)
 
 # Summary
