@@ -155,9 +155,9 @@ let nested () = __runtimeAsyncReturn (getTask 1)                         // Task
 
 After inlining, each marker is in one of three positions:
 
-1. **Method.** The marker is the full body of a module function or a member. The compiler emits the marker body as that method and sets the `Async` flag.
+1. **Method.** The marker is the full body of a module function, a member or an object-expression member. The compiler emits the marker body as that method and sets the `Async` flag.
 2. **Lambda.** The marker is the full body of a lambda. The compiler sets the `Async` flag on the `Invoke` method of the closure.
-3. **Other.** All other positions, which include the body of an object-expression member. The compiler emits `(fun () -> __runtimeAsyncReturn e) ()`.
+3. **Other.** All other positions. The compiler emits `(fun () -> __runtimeAsyncReturn e) ()`.
 
 ```fsharp
 let next (x: int) : Task<int> = __runtimeAsyncReturn (x + 1)          // 1
@@ -240,7 +240,7 @@ result
 The runtime does not keep byref, byref-like and pinned locals across a suspension. Thus there are two rules:
 
 - Code MUST NOT use such a local after a suspension on any path. Otherwise, the compiler reports FS3919.
-- A computation expression, and a marker body in position 2 or 3, MUST NOT capture such a value, also before a suspension. Otherwise, the compiler reports FS0406, as for other closures.
+- A computation expression, and a marker body in position 2 or 3, MUST NOT capture such a value, also before a suspension. Otherwise, the compiler reports FS0406, as for other closures. The marker body of an object-expression member has the same rule, which includes the parameters of the member.
 
 In a struct member, `this` is a byref. Copy the necessary fields before the computation expression:
 
@@ -261,7 +261,7 @@ The compiler does not track pinned values through reference cells and captured d
 
 - The compiler does not emit the `tail.` prefix in a runtime-async method.
 - `NativePtr.stackalloc` in a runtime-async method is FS3920, also without a suspension.
-- `MethodImplOptions.Synchronized` on a runtime-async method is FS3921.
+- `MethodImplOptions.Synchronized` on a runtime-async method is FS3921. On an object-expression member, the compiler ignores this option.
 
 ## Async sequences
 
@@ -384,7 +384,7 @@ None. The feature adds no syntax and no typing rule.
 | Code | Condition | Phase |
 |---|---|---|
 | FS0057 | Use of `AsyncHelpers` with `net10.0` reference assemblies (warning) | Checking |
-| FS0406 | Capture of a byref, byref-like or pinned value in a computation expression, or in a marker body in position 2 or 3 | Checking, and code generation |
+| FS0406 | Capture of a byref, byref-like or pinned value in a computation expression, in a marker body in position 2 or 3, or in the marker body of an object-expression member | Checking, and code generation |
 | FS3350 | Language version lower than 11.2 | Checking, and code generation for inlined markers |
 | FS3351 | Reference assemblies without `MethodImplOptions.Async` | Checking |
 | FS3918 | Suspension outside a runtime-async method after inlining | Code generation |
