@@ -1,8 +1,8 @@
 # F# RFC FS-1367 - Runtime-async methods
 
-The implementation precedes this RFC, as for [FS-1087](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1087-resumable-code.md). This RFC specifies the design for review.
+The implementation precedes this RFC, as for [FS-1087](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1087-resumable-code.md). This RFC specifies the design for review. There is no language suggestion, because the feature adds no syntax and no typing rule.
 
-- [ ] Suggestion
+- [x] Suggestion N/A
 - [ ] Approved in principle
 - [x] [Implementation](https://github.com/dotnet/fsharp/pull/20235)
 - [ ] [Discussion](https://github.com/fsharp/fslang-design/discussions/FILL-ME-IN)
@@ -415,12 +415,11 @@ Not applicable.
 
 # Unresolved questions
 
-1. **Suggestion.** There is no approved language suggestion.
-2. **Names.** The intrinsic names are provisional.
-3. **FSharp.Core builders.** Should FSharp.Core supply runtime-async builders, and how does a project select them? See [#20918](https://github.com/dotnet/fsharp/pull/20918), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) and [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474). Should `task { }` use runtime async in a future language version?
-4. **Struct `this`.** C# async methods use a copy of a struct `this`. Should a body copy `this` before the first suspension, instead of FS3919?
-5. **Source flag.** Should a source `MethodImplOptions.Async` attribute be an error, as in C#?
-6. **Diagnostics.** Should the compiler report an unconsumed marker at compile time? Should FS3918 tell why the compiler did not inline the code?
-7. **Pinned values.** Should the compiler track pinned values through reference cells and captured delegates?
-8. **Tail calls.** How do a tail `yield!` in a sequence, `ReturnFromFinal` ([FS-1330](https://github.com/fsharp/fslang-design/blob/main/FSharp-10.0/FS-1330-support-tailcalls-in-computation-expressions.md)) and runtime tail-await optimizations interact?
-9. **Tooling.** Specify stepping in a `MoveNextAsync` method from a builder, and hot reload of runtime-async methods.
+1. **Names.** The intrinsic names are provisional.
+2. **FSharp.Core builders.** Should FSharp.Core supply runtime-async builders, and how does a project select them? See [#20918](https://github.com/dotnet/fsharp/pull/20918), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) and [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474). Should `task { }` use runtime async in a future language version?
+3. **Struct `this`.** C# async methods use a copy of a struct `this`. Should a body copy `this` before the first suspension, instead of FS3919?
+4. **Source flag.** Should a source `MethodImplOptions.Async` attribute be an error, as in C#?
+5. **Diagnostics.** Should the compiler report an unconsumed marker at compile time? Should FS3918 tell why the compiler did not inline the code?
+6. **Pinned values.** Should the compiler track pinned values through reference cells and captured delegates?
+7. **Tail calls.** How do a tail `yield!` in a sequence, `ReturnFromFinal` ([FS-1330](https://github.com/fsharp/fslang-design/blob/main/FSharp-10.0/FS-1330-support-tailcalls-in-computation-expressions.md)) and runtime tail-await optimizations interact?
+8. **Tooling.** Specify stepping in a `MoveNextAsync` method from a builder, and hot reload of runtime-async methods.
