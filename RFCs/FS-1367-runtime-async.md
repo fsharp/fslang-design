@@ -294,7 +294,7 @@ The compiler lowers the recipe as for `seq { }`, into a subclass of `GeneratedRu
 **Cancellation**
 
 - `__runtimeAsyncSequenceCancellationToken ()` in the recipe gives the token of `GetAsyncEnumerator`. An awaited operation gets the token only when the recipe supplies it.
-- Each `MoveNextAsync` calls `ThrowIfCancellationRequested` on the token at the current position of the recipe. Thus an enclosing `try ... with` can handle the exception. `DisposeAsync` does not do this check.
+- The compiler does not check the token, as for C# async iterators. A builder that needs automatic cancellation does the check. In the recipe, an enclosing `try ... with` can handle the exception. In an enumerator that wraps the sequence, it cannot.
 
 **Exceptions**
 
