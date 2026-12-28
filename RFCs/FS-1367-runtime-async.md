@@ -350,14 +350,13 @@ None. The feature adds no syntax and no typing rule.
 
 # Alternatives
 
-1. **Compile `task { }` with runtime async.** This changes existing code: stack traces, `tail.` emission, and new errors such as FS3919. An opt-in builder is safer. [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) proposes a project-level opt-in.
-2. **A method attribute instead of a marker.** The `Run` member of a builder cannot put an attribute on the method of its caller. Lambdas and values also need a marker.
-3. **An `await` keyword and an `async` modifier, as in C#.** This is new syntax for one family of types. Computation expressions already supply the syntax. Builders supply the variations: hot or cold start, cancellation, `ValueTask` and sequences.
-4. **An implicit await in the marker body.** This is ambiguous for `Task<Task<'T>>`. An explicit suspension is simpler to specify.
-5. **Reject suspensions in handlers**, as low-level resumable code does. Then `use` on `IAsyncDisposable` and awaits in `with` do not work.
-6. **Move remaining callbacks to separate runtime-async methods.** A separate method has its own `ExecutionContext` scope, so its `AsyncLocal` writes do not flow back. Each call also allocates a task.
-7. **`IAsyncEnumerable` in library code only.** A builder can write `MoveNextAsync` by hand as a runtime-async method. But each builder then needs its own state machine for `yield` positions. The compiler already has the sequence lowering.
-8. **Do nothing.** F# tasks keep the cost of resumable-code state machines.
+1. **A method attribute instead of a marker.** The `Run` member of a builder cannot put an attribute on the method of its caller. Lambdas and values also need a marker.
+2. **An `await` keyword and an `async` modifier, as in C#.** This is new syntax for one family of types. Computation expressions already supply the syntax. Builders supply the variations: hot or cold start, cancellation, `ValueTask` and sequences.
+3. **An implicit await in the marker body.** This is ambiguous for `Task<Task<'T>>`. An explicit suspension is simpler to specify.
+4. **Reject suspensions in handlers**, as low-level resumable code does. Then `use` on `IAsyncDisposable` and awaits in `with` do not work.
+5. **Move remaining callbacks to separate runtime-async methods.** A separate method has its own `ExecutionContext` scope, so its `AsyncLocal` writes do not flow back. Each call also allocates a task.
+6. **`IAsyncEnumerable` in library code only.** A builder can write `MoveNextAsync` by hand as a runtime-async method. But each builder then needs its own state machine for `yield` positions. The compiler already has the sequence lowering.
+7. **Do nothing.** F# tasks keep the cost of resumable-code state machines.
 
 # Prior art
 
@@ -432,7 +431,7 @@ Not applicable.
 # Unresolved questions
 
 1. **Names.** The intrinsic names are provisional.
-2. **FSharp.Core builders.** Should FSharp.Core supply runtime-async builders, and how does a project select them? See [#20918](https://github.com/dotnet/fsharp/pull/20918), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) and [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474). Should `task { }` use runtime async in a future language version?
+2. **FSharp.Core builders.** Should FSharp.Core supply runtime-async builders, and how does a project select them? See [#20918](https://github.com/dotnet/fsharp/pull/20918), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) and [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474). Should `task { }` use runtime async in a future language version? This changes stack traces and `tail.` emission in existing code, and adds errors such as FS3919.
 3. **Optimization modes.** Should code that compiles only with `--optimize+` be an error in both modes?
 4. **Struct `this`.** C# async methods use a copy of a struct `this`. Should F# also copy `this`, instead of FS0406 and FS3919?
 5. **Source flag.** Should a source `MethodImplOptions.Async` attribute be an error, as in C#?
