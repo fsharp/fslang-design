@@ -4,7 +4,7 @@ The implementation precedes this RFC, as for [FS-1087](https://github.com/fsharp
 
 - [ ] Suggestion
 - [ ] Approved in principle
-- [x] [Implementation](https://github.com/dotnet/fsharp/pull/20235), with follow-ups in [Implementation status](#implementation-status)
+- [x] [Implementation](https://github.com/dotnet/fsharp/pull/20235)
 - [ ] [Discussion](https://github.com/fsharp/fslang-design/discussions/FILL-ME-IN)
 
 Related: [FS-1087 resumable code](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1087-resumable-code.md), [FS-1097 task builder](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1097-task-builder.md), [FS-1098 `InlineIfLambda`](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1098-inline-if-lambda.md), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) (`ConditionalAutoOpen`), [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474) (`valueTask`).
@@ -114,7 +114,7 @@ The compiler recognizes these methods only when the assembly that defines `Syste
 
 For `__runtimeAsyncReturn e`:
 
-- The checker checks the application as an application of an ordinary function of type `'T -> Task<'T>`. Thus the expected type gives `'T` before the checker checks `e` ([#21133](https://github.com/dotnet/fsharp/pull/21133)).
+- The checker checks the application as an application of an ordinary function of type `'T -> Task<'T>`. Thus the expected type gives `'T` before the checker checks `e`.
 - `__runtimeAsyncReturnValueTask` has the type `'T -> ValueTask<'T>`. The `Unit` forms have the types `unit -> Task` and `unit -> ValueTask`.
 - The pipe form `e |> __runtimeAsyncReturn` is also a marker.
 
@@ -191,11 +191,11 @@ The compiler does not inline a callback in these conditions:
 
 In these conditions, the suspension stays in a closure method and the compiler reports FS3918.
 
-The compiler MUST NOT inline a call to a function that is not `inline`, if the function or an argument contains a marker or a suspension. This rule includes members and local functions. Thus inlining by size does not decide whether a suspension is legal ([#21187](https://github.com/dotnet/fsharp/pull/21187)).
+The compiler MUST NOT inline a call to a function that is not `inline`, if the function or an argument contains a marker or a suspension. This rule includes members and local functions. Thus inlining by size does not decide whether a suspension is legal.
 
 ## Exception handling
 
-The runtime does not permit a suspension in a `catch`, filter, `finally` or `fault` block. The compiler rewrites each `try` whose handler, guard or compensation contains a suspension after inlining. Other `try` expressions keep IL exception handling. The rewrite has the semantics of this code ([#20870](https://github.com/dotnet/fsharp/pull/20870)):
+The runtime does not permit a suspension in a `catch`, filter, `finally` or `fault` block. The compiler rewrites each `try` whose handler, guard or compensation contains a suspension after inlining. Other `try` expressions keep IL exception handling. The rewrite has the semantics of this code:
 
 ```fsharp
 // try body with pat -> handler
@@ -219,9 +219,9 @@ result
 Results of the rewrite:
 
 - A handler and its guard run after the protected block exits. Thus inner `finally` blocks run before the guard, which is the usual order for F#. With `--generate-filter-blocks`, a suspending guard also runs at this time, not in the first pass of exception dispatch. It runs once.
-- `reraise ()` in `handler` also becomes `ExceptionDispatchInfo.Capture(pending).Throw()`. The exception is the same object. It keeps its original stack trace, with an added dispatch boundary ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
-- The rewrite allocates nothing when the body succeeds ([#20870](https://github.com/dotnet/fsharp/pull/20870)).
-- The result type of a rewritten `try` MUST NOT be a byref or byref-like type. The compiler reports FS3926 at the `try` ([#20918](https://github.com/dotnet/fsharp/pull/20918)).
+- `reraise ()` in `handler` also becomes `ExceptionDispatchInfo.Capture(pending).Throw()`. The exception is the same object. It keeps its original stack trace, with an added dispatch boundary.
+- The rewrite allocates nothing when the body succeeds.
+- The result type of a rewritten `try` MUST NOT be a byref or byref-like type. The compiler reports FS3926 at the `try`.
 
 ## Values that cannot be kept
 
@@ -276,13 +276,13 @@ let values (work: Task<int>) : IAsyncEnumerable<int> =
 
 - The feature is `LanguageFeature.RuntimeAsync`, in F# 11.2. The .NET 11.0.100 SDK needs `--langversion:preview` for it. A lower language version gives FS3350.
 - The reference assemblies of the target MUST define `MethodImplOptions.Async`. Otherwise the compiler reports FS3351. The `net10.0` and later reference packs define it.
-- The checker examines each marker in source. Code generation examines each marker that comes from an inlined library builder, with the language version of the consumer. [#21002](https://github.com/dotnet/fsharp/pull/21002) makes this examination work also with `--optimize-`.
+- The checker examines each marker in source. Code generation examines each marker that comes from an inlined library builder, with the language version of the consumer, also with `--optimize-`.
 - The compiler does not examine the runtime that executes the program. The .NET 10 runtime loads a type with a runtime-async method only when `DOTNET_RuntimeAsync=1` is set. Otherwise it throws `TypeLoadException`. The .NET 11 runtime supports runtime async by default.
 - In the `net10.0` reference assemblies, `AsyncHelpers` has `ExperimentalAttribute`. F# then reports warning FS0057 for each use of `AsyncHelpers` in source.
 
 ## Compiled inline members
 
-An inline member also has a compiled IL body, for reflection and for compilers that do not inline it. An IL body with a suspension outside a body cannot run correctly. With [#21002](https://github.com/dotnet/fsharp/pull/21002), such an IL body throws `NotSupportedException`, as for `[<NoDynamicInvocation>]`. Builder authors SHOULD put `[<NoDynamicInvocation>]` on such members.
+An inline member also has a compiled IL body, for reflection and for compilers that do not inline it. An IL body with a suspension outside a body cannot run correctly. Such an IL body throws `NotSupportedException`, as for `[<NoDynamicInvocation>]`. Builder authors SHOULD put `[<NoDynamicInvocation>]` on such members.
 
 ## Builders
 
@@ -317,7 +317,7 @@ Other builders change only some members:
 - **`and!`.** `MergeSources` starts both sources before it awaits one of them.
 - **Async sequences.** `Run` applies `__runtimeAsyncSequence` to the delayed recipe. The other members use sequence operations.
 
-The compiler tests have sample builders: [`runtimeTask`, `async2` and `asyncSeq2`](https://github.com/dotnet/fsharp/blob/main/tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md). [#20918](https://github.com/dotnet/fsharp/pull/20918) proposes FSharp.Core builders `task` and `taskSeq` in `Microsoft.FSharp.Control.RuntimeAsync`.
+The compiler tests have sample builders: [`runtimeTask`, `async2` and `asyncSeq2`](https://github.com/dotnet/fsharp/blob/main/tests/FSharp.Compiler.ComponentTests/Language/RuntimeAsync/README.md).
 
 ## Interaction with other features
 
@@ -360,7 +360,7 @@ None. The feature adds no syntax and no typing rule. Like FS-1087, it is a set o
 
 # Compatibility
 
-- **Breaking change.** No. The rewrites apply only to code in a body or recipe. Other code compiles as before. [#21002](https://github.com/dotnet/fsharp/pull/21002) changes the IL body of an inline member only when the member contains a suspension outside a body.
+- **Breaking change.** No. The rewrites apply only to code in a body or recipe. Other code compiles as before. The IL body of an inline member changes only when the member contains a suspension outside a body.
 - **Older compilers and source code.** An older compiler treats the intrinsics as ordinary functions. The program then calls an intrinsic, which throws. It also calls `AsyncHelpers` outside a runtime-async method, which the runtime specification forbids.
 - **Older compilers and compiled code.** A non-inline runtime-async method is an ordinary `Task`-returning method for all compilers. An older compiler inlines an inline builder into ordinary methods, with the result above. A current compiler with an older language version reports FS3350.
 - **FSharp.Core.** A library that also targets `netstandard2.0` must put runtime-async code in `#if NET10_0_OR_GREATER`.
@@ -399,7 +399,7 @@ FS3918 names the suspension method. It does not tell why the compiler did not in
 ## Performance
 
 - **Generated code.** See [Motivation](#motivation).
-- **Compilation.** The rewrites run only for code that contains a marker or a suspension. Forced inlining with `--optimize-` adds work for that code. For other code, the compiler scans each file for markers. At every language version, the optimizer also examines the functions that it can inline. [#21002](https://github.com/dotnet/fsharp/pull/21002) adds an examination of compiled inline members, which used approximately 0.1% of the time of a FSharp.Core build.
+- **Compilation.** The rewrites run only for code that contains a marker or a suspension. Forced inlining with `--optimize-` adds work for that code. For other code, the compiler scans each file for markers. At every language version, the optimizer also examines the functions that it can inline. Code generation examines each compiled inline member. This used approximately 0.1% of the time of a FSharp.Core build.
 
 ## Scaling
 
@@ -412,24 +412,6 @@ FS3918 names the suspension method. It does not tell why the compiler did not in
 ## Culture-aware formatting/parsing
 
 Not applicable.
-
-# Implementation status
-
-| Part | Pull request | State |
-|---|---|---|
-| Markers, suspensions, exception rewrite, FS3918 to FS3922, sequences | [#20235](https://github.com/dotnet/fsharp/pull/20235) | Merged |
-| FS3918 for `Await` in `task { }` | [#20584](https://github.com/dotnet/fsharp/pull/20584) | Merged |
-| Nested `try/with` after a suspension | [#20586](https://github.com/dotnet/fsharp/pull/20586) | Merged |
-| Callbacks that a branch selects | [#20647](https://github.com/dotnet/fsharp/pull/20647) | Merged |
-| Sequences: awaits in `try/with`, guard for pending moves | [#20655](https://github.com/dotnet/fsharp/pull/20655) | Merged |
-| `Await` of a `Task<'T>` upcast to `Task` | [#20726](https://github.com/dotnet/fsharp/pull/20726) | Merged |
-| `ExceptionDispatchInfo` rethrow, no allocation | [#20870](https://github.com/dotnet/fsharp/pull/20870) | Merged |
-| FS3926. Without it, the program can throw `TypeLoadException`. | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Draft |
-| No inlining of runtime-async code from functions that are not `inline`. Without this change, the optimizing compiler accepts more programs, and can hang on a call to a recursive function. | [#21187](https://github.com/dotnet/fsharp/pull/21187) | Merged |
-| `Await` in a loop over an integer range. Without this fix, the optimizing compiler can remove the `Await` call. The result is then incorrect, or the program throws `InvalidProgramException`. | [#21188](https://github.com/dotnet/fsharp/pull/21188) | Merged |
-| FS3350 with `--optimize-`, throwing IL for compiled inline members | [#21002](https://github.com/dotnet/fsharp/pull/21002) | Merged |
-| Expected type reaches the marker argument | [#21133](https://github.com/dotnet/fsharp/pull/21133) | Merged |
-| FSharp.Core `task` and `taskSeq` | [#20918](https://github.com/dotnet/fsharp/pull/20918) | Experiment |
 
 # Unresolved questions
 
