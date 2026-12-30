@@ -5,7 +5,7 @@ This RFC covers the detailed proposal for this suggestion.
 
 - [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1480)
 - [x] Approved in principle
-- [ ] [Implementation](https://github.com/dotnet/fsharp/pull/21264) (in review)
+- [x] [Implementation](https://github.com/dotnet/fsharp/pull/21264)
 - [x] [Discussion](https://github.com/fsharp/fslang-design/pull/870)
 
 # Summary
@@ -27,7 +27,7 @@ var ages = new FSharpMap<string, int>(new[] { Tuple.Create("Ann", 31), Tuple.Cre
 ```
 
 .NET 11 marks `ImmutableDictionary<,>` and `FrozenDictionary<,>` with `CollectionBuilderAttribute`. `Map` is the immutable dictionary of F#, and it has no such attribute.
-The C# [dictionary expressions](https://github.com/dotnet/csharplang/blob/main/proposals/dictionary-expressions.md) proposal and F# target-typed literals ([FS-1342](https://github.com/fsharp/fslang-design/pull/838)) use the same builder, so one attribute serves all of them.
+The C# [dictionary expressions](https://github.com/dotnet/csharplang/blob/main/proposals/dictionary-expressions.md) proposal uses the same builder, so one attribute serves both.
 
 # Detailed design
 
@@ -89,7 +89,7 @@ FSharp.Core gets one more hidden public type. Its public surface continues to di
   N([]); // before: the IEnumerable overload; after: the FSharpMap overload
   ```
 - `Map [ ... ]` and the `Map` module MUST keep their meaning. `Set [ ... ]` kept its meaning after FS-1145.
-- F# compilers before FS-1342 ignore the attribute.
+- The F# compiler does not read the attribute. F# code does not change.
 
 # Interop
 
