@@ -237,10 +237,19 @@ result
 
 ### Byrefs and pinned values
 
-The runtime does not keep byref, byref-like and pinned locals across a suspension. Thus there are two rules:
+The runtime does not keep byref, byref-like and pinned values across a suspension. Thus there are two rules:
 
-- Code MUST NOT use such a local after a suspension on any path. Otherwise, the compiler reports FS3919.
+- Code MUST NOT use such a value after a suspension on any path. This applies also to an operand that comes before a suspension in the same expression. Otherwise, the compiler reports FS3919.
 - A computation expression, and a marker body in position 2 or 3, MUST NOT capture such a value, also before a suspension. Otherwise, the compiler reports FS0406, as for other closures. The marker body of an object-expression member has the same rule, which includes the parameters of the member.
+
+An operand that takes the address of a local, a static, an array element or a field is permitted. The compiler takes this address after the suspension. It evaluates the object, the array and the indexes, and checks the bounds, before the suspension.
+
+```fsharp
+f &x (AsyncHelpers.Await t)                    // permitted
+a.[i].F <- AsyncHelpers.Await t                // permitted
+f span (AsyncHelpers.Await t)                  // FS3919
+let r = &x in f &r (AsyncHelpers.Await t)      // FS3919
+```
 
 In a struct member, `this` is a byref. Copy the necessary fields before the computation expression:
 
@@ -388,7 +397,7 @@ None. The feature adds no syntax and no typing rule.
 | FS3350 | Language version lower than 11.2 | Checking, and code generation for inlined markers |
 | FS3351 | Reference assemblies without `MethodImplOptions.Async` | Checking |
 | FS3918 | Suspension outside a runtime-async method after inlining | Code generation |
-| FS3919 | Byref, byref-like or pinned local used after a suspension | Lowering |
+| FS3919 | Byref, byref-like or pinned value used after a suspension | Lowering |
 | FS3920 | `NativePtr.stackalloc` in a runtime-async method | Code generation |
 | FS3921 | `MethodImplOptions.Synchronized` on a runtime-async method | Code generation |
 | FS3922 | Recipe that is not known at compile time | Code generation |
