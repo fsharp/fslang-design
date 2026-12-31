@@ -107,7 +107,12 @@ let dir = "data"
 
 > — OR —
 >
-> - An interpolated string whose holes are literal constant expressions of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type, or `float` whose value is positive zero or has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits and is not computed with `**`, with no alignment and no format specifier other than a bare `%s` on a `string` hole, `%d` or `%i` on an integer hole, `%c` on a `char` hole and `%M` on a `decimal` hole. A numeric hole type can have a unit of measure. Its value is the concatenation of its text fragments and hole texts. The text of a `string` hole is its value; the text of any other hole is the culture-invariant text that `string` gives for it: the digits with a leading `-` if negative, a `decimal` with its scale (`1.50m` gives `1.50`), the character, `True` or `False`, and a `float` in plain decimal notation.
+> - An interpolated string whose holes all obey these rules:
+>   - The hole is a literal constant expression of type `string` (not `null`), `decimal`, `char`, `bool`, an integer type or `float`. A numeric type can have a unit of measure.
+>   - A `float` hole does not use `**`. Its value is positive zero, or it has a magnitude from 0.0001 up to but excluding 10^15 and is the double nearest to a decimal of at most 15 significant digits.
+>   - The hole has no alignment and no format specifier, except a bare `%s` on a `string` hole, `%d` or `%i` on an integer hole, `%c` on a `char` hole and `%M` on a `decimal` hole.
+>
+>   Its value is the concatenation of its text fragments and hole texts. The text of a `string` hole is its value. The text of any other hole is the culture-invariant text that `string` gives for it: the digits with a leading `-` if negative, a `decimal` with its scale (`1.50m` gives `1.50`), the character, `True` or `False`, and a `float` in plain decimal notation.
 
 [Custom attribute](https://github.com/fsharp/fslang-spec/blob/main/spec/custom-attributes-and-reflection.md#custom-attributes) arguments and [provided type](https://github.com/fsharp/fslang-spec/blob/main/spec/provided-types.md) static parameters use this definition, so they do not change.
 
