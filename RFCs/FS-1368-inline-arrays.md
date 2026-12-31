@@ -577,7 +577,7 @@ let bad6 () =
 Five things complete the table.
 
 - *An `out` target.*
-  A caller does not count what its `out` argument held before the call among the things that can come out of the call.
+  A caller that reads the call by signature does not count what its `out` argument held before the call among the things that can come out of the call.
   F# has no definite assignment, so a read of an `out` parameter may see that old value, and gives only the function's block.
 - *Addresses follow the generated code.*
   The scope of an address is the storage scope of the storage whose address the generated code passes.
@@ -654,14 +654,13 @@ F# does not emit it under this RFC.
 //   }
 //   public interface IEcho { Span<int> Echo(scoped Span<int> s); }
 let ok6 (table: Span<int>) : Span<int> =
+    Lib.Skip(table, 1)       // accepted: read by signature; only table can come back
+let bad8 (table: Span<int>) : Span<int> =
     let mutable k = Buf4()
-    Lib.Find(k, table)       // accepted: read by signature; a scoped key cannot come back
-let bad8 () : Span<int> =
-    let mutable b = Buf4()
-    Lib.Skip(b, 1)           // error (return check): read by signature; data may come back
+    Lib.Find(k, table)       // error (return check): read by signature; scoped is not read, so the key may come back
 let bad9 (e: IEcho) : Span<int> =
     let mutable b = Buf4()
-    e.Echo(b)                // error (return check): read cautiously; scoped is not read
+    e.Echo(b)                // error (return check): read cautiously; s may come back
 let ok7 (e: IEcho) : int =
     let mutable b = Buf4()
     e.Echo(b).[0]            // accepted: the result stays in the function
@@ -691,10 +690,10 @@ A call is read by the callee's declared signature if the callee belongs to a mar
   It stays one where its receiver is of a type parameter that is constrained to a class;
 - a *struct's own member*: a member that the struct declares, called by its own name on a receiver whose static type is the struct, whatever the flags of its method (`e.MoveNext()` on an enumerator struct).
 
-In this reading a parameter is `scoped` if it carries `System.Runtime.CompilerServices.ScopedRefAttribute`, which C# emits where the keyword changes the parameter's default.
-The value of a by-value argument contributes unless its parameter is `scoped`.
+In this reading no parameter is `scoped`: as in [FS-1350](https://github.com/fsharp/fslang-design/pull/848), `ScopedRefAttribute` is not read. The RFC for `ref` fields (suggestion #1143) adds `scoped` for all features.
+The value of a by-value argument contributes.
 The value of a `byref` or `inref` argument contributes.
-Its address contributes unless the parameter is `scoped`; `this` is scoped unless the member, or its property, carries `UnscopedRefAttribute`.
+Its address contributes; the address of `this` contributes only if the member, or its property, carries `UnscopedRefAttribute`.
 The address is storable only if its parameter carries `UnscopedRefAttribute` and is not `this`.
 An `out` argument contributes nothing, or only its address if its parameter carries `UnscopedRefAttribute`.
 
@@ -909,7 +908,7 @@ Given the three [prerequisites](#9-prerequisites): within the function that crea
   Where it is reached through a reference (the target of a byref local or of a call's byref result, an element of a span, the place that a C# `ref` field refers to), its scope is what a place holds or what a call gives its result.
   That is right only where what was put into the place, or handed back by the call, would pass the three checks, in the function itself and in every body that hands a reference to it.
   And the checks are not reported for a reference that derives from no borrow.
-- *Every member that is read by signature, and to which the borrow is passed, does no more with it than its signature allows,* the member that solves the constraint of an `inline` function included.
+- *Every member that is read by signature, and to which the borrow is passed, itself or in a place whose address is passed, does no more with it than its signature allows,* the member that solves the constraint of an `inline` function included.
 - *The exception is a tail call or jump in a caller that the whole-body test does not reach:* a borrow over storage of a caller whose own body makes no borrow, or that was compiled with the feature off.
   Such a caller gets at most the test of [dotnet/fsharp#21165](https://github.com/dotnet/fsharp/pull/21165), whatever the members that it calls return or carry.
   Two known forms: a span over a local whose type is a type parameter, or a struct that contains an inline array only through one, and storage that a member handed out of a receiver whose type is, or contains an inline array only through, a type parameter.
@@ -981,20 +980,26 @@ A member of a marked module that is read by signature is believed.
 Its signature can promise more than happens, mainly in two kinds of arrangement.
 
 *Kind 1: F# code behind a contract of another language gives back more than the contract says.*
-The F# body returns or stores its plain span parameter, so nothing is reported, and a marked member in between believes the contract:
+The F# body returns what its `out` parameter held before the call, whose read derives from no borrow in this body, so nothing is reported, and a marked member in between believes the contract:
 
 ```fsharp
-// C#, marked:  public static class Lib2 { public static Span<int> Via(IEcho e, scoped Span<int> s) => e.Echo(s); }
+// C#, marked:  public interface IOutEcho { Span<int> Echo(out Span<int> s); }
+//              public static class Lib2 { public static Span<int> Via(IOutEcho e, out Span<int> s) => e.Echo(out s); }
 type Echo() =
-    interface IEcho with
-        member _.Echo(s) = s           // accepted: the plain parameter, no borrow
-let leak (e: IEcho) : Span<int> =
+    interface IOutEcho with
+        member _.Echo(s) =             // accepted: the read of s derives from no borrow in this body
+            let old = s
+            s <- Span<int>()
+            old
+let leak (e: IOutEcho) : Span<int> =
     let mutable b = Buf4()
-    Lib2.Via(e, b)                     // accepted, and unsafe: read by signature, s cannot come back
+    let mutable s: Span<int> = b
+    Lib2.Via(e, &s)                    // accepted, and unsafe: read by signature, this out argument contributes nothing
 ```
 
-The same kind covers an override, a lambda, a body that returns what a helper makes of its plain span parameter, and a body that returns what its `out` parameter held before the call.
+The same kind covers an override and a lambda with such a body.
 It also covers a method group that is converted to a delegate type, which may even return a borrow of its parameter.
+A body that returns or stores its plain span parameter, or what a helper makes of it, is of this kind where the marked member in between passes it storage of its own, or is called from another language; an F# caller that gives the marked member a borrow of its own local, and returns the result, gets an error, also where the member declares its parameter `scoped`.
 
 *Kind 2: a class of another language attaches a harmless F# method to a stricter contract.*
 An F# class `FBase` has the member `Row(b: byref<Buf4>) : Span<int> = b`, which is accepted and right for its own callers.
@@ -1008,8 +1013,8 @@ Where a non-virtual marked member hands out its receiver or its `out` parameter 
 **Constructs that are not tracked.**
 These make references or pointers that the rules treat as `caller` or do not see, as in C#:
 
-- pointers: `&&x` (so `&&b.[i]`), `fixed`, `NativePtr`, `Unsafe.AsPointer`, a span that is built from a pointer;
-- `MemoryMarshal.CreateSpan`, `MemoryMarshal.CreateReadOnlySpan` and `Unsafe.AsRef`, which return a reference to a `scoped` parameter;
+- pointers: `&&x` (so `&&b.[i]`), `fixed`, `NativePtr`, `Unsafe.AsPointer`, a span or a reference that is built from a pointer;
+- `MemoryMarshal.CreateSpan`, `MemoryMarshal.CreateReadOnlySpan` and `Unsafe.AsRef` in a body of another language, where they return a reference to a `scoped` parameter and that language does not check it; in F# code a call of them is read as any other call is, by signature where their module is marked;
 - reinterpretation and bit copies: `Unsafe.As` and `Unsafe.BitCast` between a byref-like type and one that is not (what is read through the result of `Unsafe.As`, or written there if not byref-like; where it points is tracked), and the `Unsafe.Read` and `Unsafe.Write` family; and references as integers (`Unsafe.ByteOffset`, `Unsafe.AddByteOffset`);
 - inline IL, unmanaged calls, a method bound to another signature at execution time (`Delegate.CreateDelegate`), and any body that breaks its signature by these means.
 
@@ -1029,9 +1034,9 @@ In each of these a borrow can come to outlive its storage, or, in the last, the 
 
 ### Safe code that is rejected
 
-The full table is in the appendix: twenty rows of safe code that these rules reject, each with the reason and its rewrite, or "none", and the rarer kinds after them ([Safe code that is rejected: the full table](#safe-code-that-is-rejected-the-full-table)).
+The full table is in the appendix: twenty-one rows of safe code that these rules reject, each with the reason and its rewrite, or "none", and the rarer kinds after them ([Safe code that is rejected: the full table](#safe-code-that-is-rejected-the-full-table)).
 
-Sixteen of the twenty rows have one of four causes.
+Seventeen of the twenty-one rows have one of five causes.
 For each cause, this summary gives the number of rows, one of those rows, and that row's rewrite:
 
 | Cause | Rows | One of the rows | Its rewrite |
@@ -1040,6 +1045,7 @@ For each cause, this summary gives the number of rows, one of those rows, and th
 | A body behind a contract | 4 | `member _.View(b) = b` in an interface implementation or an override, returning a borrow of its byref parameter | none |
 | A local holds the scope of its first value | 1 | `let mutable s = Span<int>()`, and later `s <- b` with `b` a local | make a borrow of a local the first value: `let mutable s: Span<int> = b` |
 | `this` of a struct | 1 | `member this.AsSpan() : Span<int> = this.Data` in a struct | a function that takes the struct by reference (`asSpan`) |
+| A parameter that C# declares `scoped` | 1 | `Lib.Find(k, table)` returned, where `k` is a span over a local inline array and `Find` is a method of a marked C# class that declares its key `scoped` | copy the key into an array |
 
 Four rows have none of these causes: `b.Fill(0)`; `let r: ReadOnlySpan<int> = table`, with `table` an immutable top-level value; `dst <- Cursor(items.[0]); dst.Advance()`, where `dst: outref<Cursor>` and `Cursor` is a byref-like struct of a marked module; and `1 |> pick b`.
 
@@ -1159,8 +1165,9 @@ By heading in the F# language specification, with the section of this RFC that h
   With it on, they apply to every reference, and these rules fall away.
   They then reject what this RFC leaves unchecked, such as `firstOnly`, and with it programs that compile today and contain no inline array, some of them safe.
   This RFC checks the array address already, so that `bad4` is not accepted with the feature and rejected later.
-- These rules also accept a few safe programs that the rules of #1486 would reject.
+- These rules also accept a few safe programs that the rules of #1486, or the reading of `scoped` that the RFC for `ref` fields is to add, would reject.
   Here the result of an interface call that is given the address of a local is as narrow as that local, so a span local that starts from it may be assigned a borrow of another local. #1486 reads the member's signature; where that declares the parameter `scoped`, the local starts wider, and the store fails.
+  The same holds for a call that is read by signature and is given a local's address, or a span over a local, for a parameter that C# declares `scoped`: once `scoped` is read, as the RFC for `ref` fields is to do, the local can start wider, and the store then fails.
   A local that starts from a parameter of a body behind a contract is alike.
 
 # Alternatives
@@ -1179,7 +1186,7 @@ By heading in the F# language specification, with the section of this RFC that h
 - **Let F# code declare a parameter `scoped`,** so that a caller could rely on the promise.
   A `scoped` promise is only safe if every F# body is checked against it, and these rules report only what derives from a borrow: a body that keeps a plain span against its promise is not reported.
   Checking every body is the work of #1486.
-  The maintainer [has placed](https://github.com/fsharp/fslang-suggestions/issues/1143#issuecomment-8222424589) `scoped`, both its declaration in F# and its reading from C# assemblies, in the RFC to come for `ref` fields (suggestion #1143); this RFC reads it only for its own checks.
+  The maintainer [has placed](https://github.com/fsharp/fslang-suggestions/issues/1143#issuecomment-8222424589) `scoped`, both its declaration in F# and its reading from C# assemblies, in the RFC to come for `ref` fields (suggestion #1143); this RFC does not read it.
 - **A declaration form,** `type Buf4 = inline array 4 of int`, is left to a later suggestion.
 
 # Prior art
@@ -1209,13 +1216,14 @@ A program that compiles today contains neither of the feature's two borrows, bec
 
 1. *An array address that fails a check.*
    Unsafe programs such as `bad4`, with the span in `ok1` made in today's syntax, become errors.
-   So does safe code: every row of the [table of rejected code](#safe-code-that-is-rejected-the-full-table) but `b.Fill(0)` and the `table` row, and each rarer kind below it, where today's code makes the borrow from the array's address, with the rewrite or "none" that the table gives.
+   So does safe code: every row of the [table of rejected code](#safe-code-that-is-rejected-the-full-table) but `b.Fill(0)` and the top-level `table` row, and each rarer kind below it, where today's code makes the borrow from the array's address, with the rewrite or "none" that the table gives.
    What stays unchecked is in [Known limits](#8-known-limits), cause 1.
 2. *An expression that names a `ref` field to a byref-like type* compiles today and becomes an error.
    Such a field exists only in a module that was written in IL.
 
 **When the general rules of #1486 arrive.**
 A compilation that turns them on gets the errors that [Drawbacks](#drawbacks) names; one that leaves them off keeps the rules of this RFC.
+Reading `scoped`, which the RFC for `ref` fields is to add, is a second such change, with or without #1486: the programs that the last item of [Drawbacks](#drawbacks) names for it then become errors.
 
 **Older compilers and binaries.**
 With an older compiler the new forms give today's errors, and an F# inline array is an ordinary struct.
@@ -1234,6 +1242,7 @@ The two languages differ in this:
   F# does not take `Index` or `Range`.
 - Where the feature is on and the two conditions of section 1 hold, the generated `Equals` and `GetHashCode` of an F# inline array type cover every element for C# callers too.
 - F# emits no mark, so C# reads F# as today.
+- C# reads `scoped` on a parameter; F# does not, so F# rejects some calls that C# accepts ([Safe code that is rejected](#safe-code-that-is-rejected)).
 
 # Pragmatics
 
@@ -1360,9 +1369,10 @@ Each of its parts is linked from the place in the text where it applies.
 ## Safe code that is rejected: the full table
 
 Each row is safe code that these rules reject.
-Much of it compiles today: in every row but `b.Fill(0)` and the `table` row, the same code with `ok1 &b` written for `b` (and a function such as `ok1` that makes its span with `MemoryMarshal.CreateSpan(&b.E0, 4)`) compiles today and becomes an error with the feature on.
+Where a row calls `k` a span over a local inline array, the conversion made that span, so it is a borrow.
+Much of it compiles today: in every row but `b.Fill(0)` and the top-level `table` row, the same code with `ok1 &b` written for `b` (and a function such as `ok1` that makes its span with `MemoryMarshal.CreateSpan(&b.E0, 4)`) compiles today and becomes an error with the feature on.
 Some rows are marked "compiles today": the form so marked uses none of the feature's syntax.
-C# accepts thirteen of the twenty rows as written.
+C# accepts fourteen of the twenty-one rows as written.
 It too rejects `b.Fill(0)` and the last row's member; and, unless the local or the parameter concerned is `scoped`, the second and third rows and the `t.Find(k)` and `f k` rows.
 `1 |> pick b` has no twin in C#.
 
@@ -1374,6 +1384,7 @@ It too rejects `b.Fill(0)` and the last row's member; and, unless the local or t
 | `init &b &dst`, where `b` is a local inline array, `dst: byref<Span<int>>` a parameter, and `init` a function of this assembly that stores nothing; or `r.ReadInto(&b)`, or `r.TryRead()` with an omitted `out` inline array, where `r` holds `caller` and its type is a byref-like struct of this assembly (compiles today) | read cautiously: the address of `b` is storable, and `dst` or `r` accepts `caller` | for `dst`, none that is short; for `r` where it is a byref parameter, none that is short either, unless the function can read through a local copy of the reader, made as for `cur` below, and then set in `r` how far the copy has read; for a local `r`, as for `cur` below |
 | `while not rest.IsEmpty do (let mutable v = 0 in rest <- tryParse rest &v)`, where `rest` holds a borrow and `tryParse (s: ReadOnlySpan<char>) (v: outref<int>) : ReadOnlySpan<char>` is a function of this assembly or a static method of an unmarked library | read cautiously: the result is as narrow as `v` | declare `v` before the loop; where `rest` does not borrow a local, also give `rest` a first value over a local, or copy the buffer to a local and borrow the copy |
 | `t.Find(k)` returned, where `k` is a span over a local inline array and `Find(key: ReadOnlySpan<int>) : Span<int>` is a method of a sealed library class that implements an interface member | the method is virtual in metadata, so it is read cautiously: the key may come back | copy the key into an array and pass a span over that; no rewrite keeps the key on the stack |
+| `Lib.Find(k, table)` returned, where `k` is a span over a local inline array and `Find(scoped ReadOnlySpan<int> key, Span<int> table) : Span<int>` is a static method of a marked C# class; or `r.AdvancePastAny(k)`, where `r` is a `SequenceReader<int>` that holds `caller` | `scoped` is not read: the key may come back, or be stored in `r` | copy the key into an array and pass a span over that; for `Find`, no rewrite keeps the key on the stack |
 | `let r: ReadOnlySpan<int> = table`, with `table` an immutable top-level value | a value receiver cannot be converted | `let t = table` first, which copies it; the span then stays in the function |
 | `let tok = x.Next(b) in tok` returned, where `b: byref<Buf4>` is a parameter and `Next(input: Span<int>, tok: outref<Span<int>>) : unit` is an interface member and the call omits `tok` | read cautiously: the hidden local holds its own block | none; where `tok` is only used locally, it is accepted |
 | `e.[0].Items()` returned, where `e` is a local inline array and `Items() : Span<int>` is a member of an F# struct of this assembly that returns a span over an array | read cautiously: the address of the element may come back | `let x = e.[0] in x.Items()`, where the copy `x` is no borrow |
@@ -1392,7 +1403,7 @@ It too rejects `b.Fill(0)` and the last row's member; and, unless the local or t
 No rewrite routes a plain span or byref through a helper function: such a helper is accepted only because nothing in it derives from a borrow.
 The `Items` row is the one exception.
 
-Rarer kinds: a borrow over the result of an interface, virtual, delegate or trait call that was given no borrow; a call through `base` with a borrowed key; a span field read from a record that was built with a narrower span beside it; a borrow passed into a module whose mark has another number; a borrow of a byref parameter that is not written as a simple name; an object initialiser that sets a span through a property of a byref-like struct of this assembly, where the value is returned (`Holder(P = a.[0])` for a settable property `P`; through the field it is accepted).
+Rarer kinds: a borrow over the result of an interface, virtual, delegate or trait call that was given no borrow; a call through `base` with a borrowed key; a local's address, or a span over a local, given for a parameter that C# declares `scoped`, where the error falls at an `out` target of that call, at an earlier call, or at an incomplete application; a span field read from a record that was built with a narrower span beside it; a borrow passed into a module whose mark has another number; a borrow of a byref parameter that is not written as a simple name; an object initialiser that sets a span through a property of a byref-like struct of this assembly, where the value is returned (`Holder(P = a.[0])` for a settable property `P`; through the field it is accepted).
 Each has a form that compiles today, with an array address as the borrow.
 
 ## Class bindings
