@@ -43,7 +43,14 @@ let forecast =
         ["Cold"] <- JsonObject(["High"] <- 20, ["Low"] <- -10))
 ```
 
-The workarounds in the suggestion pass `KeyValuePair` values to a constructor, or use an extension property for each type.
+The workarounds in the suggestion pass `KeyValuePair` values to a constructor, or use an extension property for each type:
+
+```fsharp
+let (=>) (k: string) (v: JsonNode) = KeyValuePair(k, v)
+let forecast = JsonObject [| "Summary" => "Hot"; "Cold" => JsonObject [| "High" => 20; "Low" => -10 |] |]
+let ages = Dictionary(dict [ "Ann", 31; "Bob", 27 ], StringComparer.Ordinal)
+```
+
 Both allocate a sequence, and many types have no such constructor.
 
 # Detailed design
@@ -81,7 +88,7 @@ let r = T(x) in r["a"] <- f (); r.P <- g (); r
 - SRTP: there is no new constraint. As for `r[idx] <- value`, the indexer lookup needs a known result type.
 - Type providers: provided methods and provided indexers work as in `r[idx] <- value`.
 - Immutable dictionaries have no indexer setter, so initializers do not apply to them. Their builders have one: `ImmutableDictionary.CreateBuilder<string, int>(["a"] <- 1).ToImmutable()`.
-- [FS-1342](https://github.com/fsharp/fslang-design/pull/838), if accepted: the value is an argument of the indexer setter, so it gets a contextual type. In `Dictionary<string, byte[]>(["a"] <- [1; 2])`, the value is a `byte[]`.
+- [FS-1342](https://github.com/fsharp/fslang-design/pull/838), if accepted: the value is an argument of the indexer setter, so a numeric literal value gets a contextual type. In `Dictionary<string, byte>(["a"] <- 255)`, the value is a `byte`.
 
 # Changes to the F# spec
 
@@ -131,7 +138,7 @@ Step 10:
 
 - `[idx] = value`, as in C# and as the approval comment suggests. Today `T([1] = xs)` compiles as a list comparison, so this form breaks code. A fallback to the old meaning makes the meaning depend on types.
 - `.[idx] = value`, from a comment on the suggestion. It does not break code, but it brings back the dot form that [FS-1110](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1110-index-syntax.md) replaced.
-- A dictionary literal on top of FS-1342, as in the C# [dictionary expressions](https://github.com/dotnet/csharplang/blob/main/proposals/dictionary-expressions.md) proposal `[k: v]`. It gets its type from the context. It cannot set items on the result of a call with arguments. It can come later, and both features can exist together.
+- A dictionary literal, as in the C# [dictionary expressions](https://github.com/dotnet/csharplang/blob/main/proposals/dictionary-expressions.md) proposal `[with(StringComparer.Ordinal), "Ann": 31]`. It gets its type from the context and passes the `with` arguments to a constructor or a builder method. It cannot set items on the result of other methods. If both features come, F# has two ways to fill a dictionary.
 - The workarounds in the Motivation section.
 
 # Prior art
