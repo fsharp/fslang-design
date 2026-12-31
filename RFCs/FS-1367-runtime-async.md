@@ -5,7 +5,7 @@ The implementation precedes this RFC, as for [FS-1087](https://github.com/fsharp
 - [x] Suggestion N/A
 - [ ] Approved in principle
 - [x] [Implementation](https://github.com/dotnet/fsharp/pull/20235)
-- [ ] [Discussion](https://github.com/fsharp/fslang-design/discussions/FILL-ME-IN)
+- [x] [Discussion](https://github.com/fsharp/fslang-design/pull/872)
 
 Related: [FS-1087 resumable code](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1087-resumable-code.md), [FS-1097 task builder](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1097-task-builder.md), [FS-1098 `InlineIfLambda`](https://github.com/fsharp/fslang-design/blob/main/FSharp-6.0/FS-1098-inline-if-lambda.md), [fslang-suggestions#1473](https://github.com/fsharp/fslang-suggestions/issues/1473) (`ConditionalAutoOpen`), [fslang-suggestions#1474](https://github.com/fsharp/fslang-suggestions/issues/1474) (`valueTask`).
 
@@ -308,7 +308,7 @@ An `inline` member also has a compiled method, for reflection and for compilers 
 
 ## Language version and target
 
-- The feature is `LanguageFeature.RuntimeAsync`, in F# 11.2. The .NET 11.0.100 SDK needs `--langversion:preview` for it. A marker with a lower language version is FS3350. This includes a marker that comes from an inlined library builder.
+- The feature is `LanguageFeature.RuntimeAsync`, in F# 11.2. The .NET 11.0.1xx SDKs need `--langversion:preview` for it. A marker with a lower language version is FS3350. This includes a marker that comes from an inlined library builder.
 - The reference assemblies of the target MUST define `MethodImplOptions.Async`. Otherwise, the compiler reports FS3351. The `net10.0` and later reference packs define it.
 - The compiler does not examine the runtime that executes the program. The .NET 11 runtime supports runtime async by default. The .NET 10 runtime supports it only when `DOTNET_RuntimeAsync=1` is set. Otherwise, it throws `TypeLoadException` when it loads a type with a runtime-async method.
 - In the `net10.0` reference assemblies, `AsyncHelpers` has `ExperimentalAttribute`. F# then reports warning FS0057 for each use of `AsyncHelpers` in source.
