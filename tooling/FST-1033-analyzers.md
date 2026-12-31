@@ -732,5 +732,6 @@ Configuration keywords and command-line fix ordering do not depend on the curren
 # Unresolved questions
 
 - Which preview API members need changes before the first binary-compatible release?
+- How does a `1.x` host keep a kind whose compiler shape F# removes, so that old registrations still load?
 - Should every `1.x` Contracts package retain the FSharp.Core dependency floor of the first release?
 - What must match before a project check can reuse file findings made with a partial signature?
