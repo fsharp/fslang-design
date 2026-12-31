@@ -502,7 +502,9 @@ Expression and declaration forms, type checking and code generation stay unchang
 
 - Older compilers do not run these analyzers. Older SDKs need explicit analyzer items and a compatible compiler and targets.
 - The compiler flags have no language version gate.
-- Some invalid directive arguments become analyzer identifiers. Compiler warning numbers keep their meaning but prior configuration can change their severity.
+- Some invalid directive arguments become analyzer identifiers.
+- Builds now pass `.editorconfig` and `.globalconfig` files to the compiler.
+- An existing entry such as `dotnet_diagnostic.FS1182.severity = warning` now applies and can turn on a warning that is off by default. Setting both discovery properties to `false` restores the earlier behavior.
 - Contracts targets `netstandard2.0`. Its only package dependency is FSharp.Core `11.0.100` or later.
 - Contracts `0.9` is a preview and uses assembly version `0.9.0.0`. It can break binary compatibility.
 - Contracts `1.x` only adds API and uses assembly version `1.0.0.0`.
@@ -593,6 +595,8 @@ An editor can read findings and fixes without rerunning the rule.
 | `ExtendedData` | Fix titles and their edits in `AnalyzerFixesExtendedData` |
 | Each edit | `Range`, `OldText`, `NewText`, `ContentHash`, `IsNewFile`, `MergeLines` |
 
+`ExtendedData` is an experimental FCS API.
+
 ### Visual Studio
 
 - Visual Studio gets analyzer inputs from the design-time build and shows their findings with compiler diagnostics.
@@ -614,7 +618,7 @@ fsharp-analyze App.fsproj --fix
 fsharp-analyze App.fsproj --fix:APP0001,RS0016 --severity warning
 ```
 
-- The tool restores the project and gets compiler arguments from a design-time build.
+- The tool restores the project and builds its project references. It gets compiler arguments from a design-time build.
 - A single target needs no `--framework`. With several targets and no `--framework`, the tool exits with status `2`.
 - Only `--fix` writes edits. It uses the selected framework's source and additional files.
 - By default, frameworks share `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt`.
