@@ -64,7 +64,7 @@ Under `FromEndSlicing`, `e[..., ^k, ...]` uses the first rule that applies, for 
 | 0 | array of rank 1 to 4, or `string` | array: `r.GetLowerBound(d) + (r.GetLength(d) - k)`; string: `r.Length - k` |
 | 1 | `Item` indexer, intrinsic or extension, with a `System.Index` parameter at that position | `Index(k, true)` |
 | 2 | one-argument access on a countable receiver (intrinsic `int` `Length`, else `Count`) with an `int` indexer parameter | `r.Length - k` |
-| 3 | member `GetReverseIndex: rank: int * offset: int -> int` | `r.GetReverseIndex(d, k)` |
+| 3 | member `GetLength: dimension: int -> int` | `r.GetLength(d) - k` |
 
 The receiver `r` is evaluated once. `GetReverseIndex` now returns the offset of `^offset`, which is `length - offset`; the 2019 contract returned `length - offset - 1`. Out-of-range positions, including `xs[^0]`, are errors of the indexer.
 
@@ -80,9 +80,10 @@ A negative `k` throws `ArgumentOutOfRangeException` in every protocol, as the `I
 
 ## Range and index expressions
 
-Under the new feature `RangeIndexExpressions` (preview), a range `a..b`, `a..` or `..b` has type `System.Range`, except as an indexer argument, as the source of a `for` loop, and where [FS-1031](../RFCs/FS-1031-mixing-ranges-and-values-in-sequences.md) defines its meaning: as an element of a list, array, sequence or computation expression, or as the operand of `yield!`, `yield`, `->`, `return` or `return!` there. `^e` that is not an indexer argument has type `System.Index`. The bounds map as in FS-1351 protocol 1, but without clamping: `a` becomes `Index a`, `b` becomes `Index(b + 1)` saturated at `Int32.MaxValue`, `^k` becomes `Index(k, true)`, and an absent bound becomes `Index.Start` or `Index.End`. A negative bound throws in the `Index` constructor.
+Under the new feature `RangeIndexExpressions` (preview), a range `a..b`, `a..` or `..b` has type `System.Range`. It keeps its current meaning as an indexer argument and as the source of a `for` loop. [FS-1031](../RFCs/FS-1031-mixing-ranges-and-values-in-sequences.md) defines its meaning as an element of a list, array, sequence or computation expression and as the operand of `yield!`, `yield`, `->`, `return` or `return!` there. `^e` that is not an indexer argument has type `System.Index`. The bounds map to `Index` values without clamping: `a` becomes `Index a`, `b` becomes `Index(b + 1)` saturated at `Int32.MaxValue`, `^k` becomes `Index(k, true)`, and an absent bound becomes `Index.Start` or `Index.End`. A start below 0 or an end below -1 throws in the `Index` constructor.
 
-- If the expected type is known and is `seq<'T>`, `a..b` is the sequence `seq { a..b }`. A range whose expected type is known to be neither `Range` nor `seq<'T>` gives the current error. A bare `^e` whose expected type is known not to be `Index` gives the current error.
+- A range whose expected type is known not to be `Range`, or a bare `^e` whose expected type is known not to be `Index`, gives the current error. A `Range` value does not resolve `(..)`.
+- Parsing does not change. `^e` is a prefix form only where an expression starts; after an operand, `^` is the infix operator, so `f ^1` is `f ^ 1`: write `f (^1)`. `..` binds weaker than application and than symbolic operators such as `+` and `|>`: write `f (a..b)` and `(a..b) |> g`.
 - A step range `a..s..b` is an error, as today.
 - `^T.Member` with a dotted operand keeps its diagnostic FS3534 and its SRTP recovery.
 - `System.Range` and `System.Index` must exist in the target framework.
