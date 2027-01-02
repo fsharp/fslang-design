@@ -6,7 +6,7 @@ This RFC covers the detailed proposal for this suggestion.
 
 - [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1031)
 - [x] Approved in principle
-- [ ] Implementation: the prototype [dotnet/fsharp#18670](https://github.com/dotnet/fsharp/pull/18670) was closed without merging
+- [ ] [Implementation](https://github.com/dotnet/fsharp/pull/20759), after the prototype [dotnet/fsharp#18670](https://github.com/dotnet/fsharp/pull/18670)
 - [x] Discussion: [#803](https://github.com/fsharp/fslang-design/discussions/803), [#850](https://github.com/fsharp/fslang-design/pull/850)
 
 # Summary
@@ -48,11 +48,19 @@ A *range expression* is `e1..e2` or `e1..e2..e3`.
    let h xs = [ for x in xs do x..x+2 ]
    ```
 
-2. **Implicit yields.** Like `yield!`, a range expression is not an explicit `yield` for the activation rule of [FS-1069](../FSharp-4.7/FS-1069-implicit-yields.md). It is a splice whether implicit yields are active or not. Plain values keep the FS-1069 rule:
+2. **Implicit yields.** Like `yield!`, a range expression is not an explicit `yield` for the activation rule of [FS-1069](../FSharp-4.7/FS-1069-implicit-yields.md). It is a splice whether implicit yields are active or not. Values keep the FS-1069 rule:
 
    ```fsharp
    [ yield! xs; 2..3; 4 ]   // xs, then 2; 3; 4
    [ yield 1; 2..3; 4 ]     // [1; 2; 3]; 4 is discarded with warning FS3221
+   ```
+
+   The exception is a list or array that, without its range expressions, is checked as a list or array expression, not as a sequence expression. Its other elements are explicit yields, so `[ 1; 2..3; c ]` means `[ yield 1; yield! 2..3; yield c ]`:
+
+   ```fsharp
+   let f c = [ 1; 2..3; c ]                     // c: int, as in [ 1; c ]
+   let g c = [ 1; yield! 2..3; c ]              // c: unit by FS-1069, as in seq { 1; c }
+   let h p c = [ if p then 1 else 2; 3..4; c ]  // c: unit by FS-1069
    ```
 
 3. **Explicit splice.** `yield! e1..e2` and `yield! e1..e2..e3` are allowed wherever `yield!` is allowed, with the same meaning.
@@ -106,13 +114,13 @@ let result = mybuilder { 1; 2..5; 10 }  // [1; 2; 3; 4; 5; 10]
 - §6.3.10 Computation Expressions: add `range-expr` and `yield! range-expr` to `comp-expr`, with the translation of rule 7.
 - §6.3.12 Range Expressions: a range expression may also be an element of a list, array, sequence or computation expression (rules 1 and 5).
 - §6.3.13 Lists via Sequence Expressions and §6.3.14 Arrays Sequence Expressions: add examples `[ e; e1..e2 ]` and `[| e; e1..e2 |]`. The elaboration through `Seq.toList` and `Seq.toArray` does not change.
-- Implicit yields (FS-1069): a range expression is not an explicit `yield` (rule 2).
+- Implicit yields (FS-1069): a range expression is not an explicit `yield`, and FS-1069 does not apply to the exception of rule 2.
 
 # Drawbacks
 
 - One more implicit rule in collection expressions.
 - `e1..e2` in element position permanently means "splice".
-- A plain value next to a range can still be discarded (rule 2).
+- A value next to a range can still be discarded (rule 2).
 
 # Alternatives
 
@@ -150,7 +158,7 @@ See [Interactions](#interactions).
 ## Diagnostics
 
 - `yield e1..e2`, `return e1..e2`, `-> e1..e2`: a new error (rule 4).
-- Element type mismatch: FS0001 at the range.
+- Element type mismatch: as for the equivalent `yield!`. A known element type reaches the bounds of `[ e1..e2 ]` but not of a splice: `let xs: float list = [ 1..3 ]` gives `[1.0; 2.0; 3.0]`, `let ys: float list = [ 0.5; 1..3 ]` gives FS0193.
 
 ## Tooling
 
@@ -163,7 +171,7 @@ The syntax tree already has the range node, so parsing, error recovery, coloriza
 
 ## Scaling
 
-The dimension is the number of elements in one collection expression. Human-written code has a few dozen; generated code can have thousands, as for list literals today. Checking MUST stay linear in it.
+The dimension is the number of elements in one collection expression. Human-written code has a few dozen; generated code can have thousands, as for list literals today. Checking MUST NOT grow faster in it than for the equivalent `yield!` form (rule 1).
 
 ## Culture-aware formatting/parsing
 
