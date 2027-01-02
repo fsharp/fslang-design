@@ -177,7 +177,7 @@ The feature needs a new language version. With an older language version, FS0023
 - With an older language version, `C(args)` refers to the case only. A factory is then an ordinary static method. The users of a union get its factories when they move to the new language version.
 - An older compiler reports FS0023 for the new source code.
 - The compiled binary is valid IL: a factory is an overload of the generated method. An older compiler that references this binary sees an ordinary static method.
-- A program that uses the attribute references a version of FSharp.Core that has the reflection change.
+- FSharp.Reflection on a union with an overload of the generated `NewC` needs a version of FSharp.Core that has the reflection change. An older FSharp.Core throws `AmbiguousMatchException` in `FSharpValue.MakeUnion` and `UnionCaseInfo.GetCustomAttributes`.
 
 # Interop
 
