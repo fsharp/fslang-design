@@ -1,9 +1,9 @@
 # F# RFC FS-1358 - `fst` and `snd` for struct tuples and larger tuples
 
-The design suggestion [Add List.chooseV, Seq.tryPickV, etc. for ValueOption](https://github.com/fsharp/fslang-suggestions/issues/739) has been marked "approved in principle". This RFC covers the `fst`/`snd` overloads that the F# team sketched in [this comment](https://github.com/fsharp/fslang-suggestions/issues/739#issuecomment-5357571363), with a compiler-controlled open instead of `[<AutoOpen>]` (see [Alternatives](#alternatives)). The `ValueOption` collection functions are out of scope.
+The design suggestion [Struct and high arity tuple accessors](https://github.com/fsharp/fslang-suggestions/issues/1471) has been marked "approved in principle". This RFC covers the detailed proposal for this suggestion. The design starts from [this sketch](https://github.com/fsharp/fslang-suggestions/issues/739#issuecomment-5357571363).
 
-- [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/739) (the `fst`/`snd` thread starts at [this comment](https://github.com/fsharp/fslang-suggestions/issues/739#issuecomment-5302753208))
-- [x] Approved in principle (the parent suggestion)
+- [x] [Suggestion](https://github.com/fsharp/fslang-suggestions/issues/1471)
+- [x] Approved in principle
 - [ ] [Implementation](https://github.com/dotnet/fsharp/pull/FILL-ME-IN)
 - [x] [Discussion](https://github.com/fsharp/fslang-design/pull/844)
 
@@ -39,11 +39,14 @@ type TupleAccessors =
     [<CompiledName("Fst")>]
     static member inline fst: tuple: ('T1 * 'T2 * 'T3) -> 'T1
     // ... reference and struct overloads (priority 0) up to arity 7, and the same 12 overloads of snd
+    [<OverloadResolutionPriority(1); CompiledName("Trd")>]
+    static member inline trd: tuple: ('T1 * 'T2 * 'T3) -> 'T3
+    // ... reference and struct overloads (priority 0) up to arity 7: 10 overloads of trd
 ```
 
 - Arity 7 is the largest arity that `System.Tuple` and `System.ValueTuple` represent without `TRest`.
 - The members are `inline` and compile to a tuple field load, as `Operators.fst` does.
-- On `netstandard2.0` and `netstandard2.1`, FSharp.Core defines an `internal` polyfill of `System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute`. The compiler recognises the attribute by its full name in IL and in F# metadata, including the polyfill defined in FSharp.Core, so the priority applies to every FSharp.Core build.
+- On `netstandard2.0` and `netstandard2.1`, FSharp.Core defines an `internal` polyfill of `System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute`. The compiler recognises the attribute by its full name in IL and in F# metadata, including the polyfill defined in FSharp.Core, so the priority applies to every FSharp.Core build. This changes FS-1338, which gives priority 0 when the target runtime does not define the attribute.
 
 ## Implicit open
 
@@ -56,7 +59,7 @@ Today the unnamed arguments of a method call become one tuple argument only if t
 Under `StructTupleAccessors`, the arguments also become one tuple argument, before overload resolution, if all of these conditions are true:
 
 1. The method group has two or more accessible candidates.
-2. Each candidate has one curried group of one parameter, and the parameter is not `ParamArray`, `out`, optional or caller-info.
+2. Each candidate has one curried group of one parameter of a tuple type, and the parameter is not `ParamArray`, `out`, optional or caller-info.
 3. The call has one curried group of two or more unnamed arguments, and no named arguments.
 4. The call is not an indexed property setter.
 
@@ -110,7 +113,7 @@ Overload resolution then selects by the arity and the kind of the tuple. The rul
 - **Feature on**: the tupled-argument rule applies only to calls that fail today. The implicit open makes `fst` and `snd` a method group, which changes these programs:
   - Quotations change shape (see [Interactions](#interactions)).
   - A tuple element `id = expr` becomes a named argument: `snd (2, a = 1)` fails (FS0508).
-  - The expected type no longer flows into the argument: `let g: string -> int = fst ((fun x -> x.Length), 0)` fails (FS0072).
+  - The expected type no longer flows into an argument that is not a syntactic tuple: `let g: string -> int = fst (id ((fun x -> x.Length), 0))` fails (FS0072).
 
 # Interop
 
@@ -120,7 +123,7 @@ See [Interactions](#interactions). No related C# feature is planned.
 
 ## Diagnostics
 
-No new diagnostics. Under the feature, a call with two or more arguments to a group of single-parameter overloads, such as `Math.Abs(1, 2)`, reports FS0041 for a tuple argument instead of FS0503.
+No new diagnostics. Under the feature, a failing call with two or more arguments to overloads that each take one tuple parameter reports FS0041 instead of FS0503.
 
 ## Tooling
 
