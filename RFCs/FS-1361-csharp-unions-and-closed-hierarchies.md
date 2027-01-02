@@ -57,7 +57,7 @@ The feature is `UnionAndClosedTypeInterop` (preview).
 
 ## Case patterns
 
-The static type of the scrutinee can be a union type, a closed class, or `Nullable<U>` of a struct union. Then an identifier in pattern position resolves against the *case set* first: the case types of the union, or the direct subtypes of the class.
+The static type of the scrutinee can be a union type, a closed class, or `Nullable<U>` of a struct union. Then an identifier in pattern position that is not an active pattern case name in scope resolves against the *case set* first: the case types of the union, or the direct subtypes of the class.
 
 - A single identifier names a case type by its name without arity: `Cat`, `String`, `Int32`, or the name of the union's type parameter. Otherwise the identifier resolves as a type name in scope: `int`, `string`, `Zoo.Cat`, an alias.
 - `Pet.Cat c` names the case through the union and also fixes the scrutinee type. Use it when the scrutinee type is not known yet.
@@ -80,15 +80,15 @@ The compiler MAY implement a case test with `TryGetValue(out T)` and `HasValue` 
 
 ## Exhaustiveness
 
-- A union match is complete when a tested type subsumes every case type, and `null` is covered when `Value` is annotated nullable. Every C# `union` declaration emits `object?`. An unannotated `object` does not require `null`.
-- A closed-class match is complete when every direct subtype is covered, or is itself closed and complete. `:? T` tests count.
+- A union match is complete when a tested type subsumes every case type, plus `null` when a case type is nullable (`union U(string?, int)`) or the scrutinee is (`Nullable<U>`, or `U | null` for a class union). As in C#, the annotation of `Value` does not count, and a `null` arm is allowed on every union.
+- A closed-class match is complete when every direct subtype is covered, or is itself closed and complete. `:? T` tests count. As in C#, if a direct subtype is not accessible, or fits a generic scrutinee only for some instantiations (`D2<'V> : C<'V[]>` against `C<'T>`), subtype tests do not complete the match.
 - Overlapping case types (`union Content(string, object)`) are tested in source order. A case that an earlier test covers is FS0026.
 - The counter-example of FS0025 is the first uncovered case, shown as `Dog _`, or `null`.
 - A complete match keeps a default branch that throws `MatchFailureException`. It covers a case type that a newer C# assembly adds, and an unexpected null. The last arm does not become the default as it does for an F# union.
 
 ## Union conversion
 
-At a known expected type `U` that is a union type, an expression of type `A` converts when exactly one case type equals `A`. Failing that, it converts when exactly one case type subsumes `A`. The compiler calls that constructor, or `Create`. Two candidates are an error. The conversion is one step: `Cat` does not reach `Animal` through `Pet`. It applies where FS-1093 applies `op_Implicit`: method arguments and expressions with a known type. A new warning, off by default, reports the conversion. In overload resolution it counts as a type-directed conversion: an overload that takes `Cat` wins over one that takes `Pet`.
+At a known expected type `U` that is a union type, an expression of type `A` converts when exactly one case type equals `A`. Failing that, it converts when exactly one case type subsumes `A`. The compiler calls that constructor, or `Create`. Two candidates are an error. The conversion is one step: `Cat` does not reach `Animal` through `Pet`. It applies where FS-1093 applies `op_Implicit`: method arguments and expressions with a known type. It warns as FS-1093 does for `op_Implicit`: off by default at method arguments, on by default elsewhere. An applicable `op_Implicit` wins, as in C#. In overload resolution it counts as a type-directed conversion: an overload that takes `Cat` wins over one that takes `Pet`.
 
 ## Closed hierarchies
 
@@ -115,7 +115,7 @@ A bound variable has the non-null case type. With nullness checking off, an inst
 
 # Alternatives
 
-- **`:? Cat as c` with exhaustiveness**: no new name rules, but FS0016 on struct unions must go, lowercase types read oddly, and nested unions do not compose.
+- **`:? Cat as c` with exhaustiveness**, as [FS-1092](FS-1092-anonymous-type-tagged-unions.md) specifies for anonymous unions: no new name rules, `:? int as i` stays ordinary F#, and nested unions nest through `as`. `:?` on a union scrutinee then tests the held value instead of failing with FS0016.
 - **`Cat as c`**: saves `:?` only; still a new syntax.
 - **Canonical names only** (`Int32 i`): avoids lowercase case names. This RFC accepts both.
 - **Require `Pet.Cat`**: unambiguous and verbose.
