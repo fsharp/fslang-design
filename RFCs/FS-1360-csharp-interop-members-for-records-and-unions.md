@@ -12,10 +12,13 @@ Related: [FS-1127](../FSharp-7.0/FS-1127-init-only-and-required-properties.md) (
 
 # Summary
 
-C# reads three metadata shapes: a ``<Clone>$`` method for `with`, `init` accessors for object initializers, and `Deconstruct` for positional patterns. When an F# project targets a framework that defines `System.Runtime.CompilerServices.IsExternalInit`, the compiler emits these members on records and union cases. F# source does not change.
+C# reads three metadata shapes: a ``<Clone>$`` method for `with`, `init` accessors for object initializers, and `Deconstruct` for positional patterns. When a record or union opts in, with an attribute or a project switch, the compiler emits these members. F# source does not change otherwise.
 
 ```fsharp
+[<CLIInterop>]
 type Person = { Name: string; Age: int }
+
+[<CLIInterop>]
 type Shape = Circle of radius: float | Square of side: float
 ```
 
@@ -26,10 +29,11 @@ var area = shape switch
 {
     Shape.Circle(var r) => Math.PI * r * r,         // Deconstruct on the case class
     Shape.Square(var s) => s * s,
+    _ => throw new InvalidOperationException(),     // CS8509 without this arm
 };
 ```
 
-The feature is `CSharpInteropMembers` (preview). Emission is automatic by target framework; there is no attribute.
+The feature is `CSharpInteropMembers` (preview). Emission is opt-in: `[<CLIInterop>]` on a type, or `--cliinterop+` (MSBuild `<CLIInterop>true</CLIInterop>`) for a project. The names are placeholders.
 
 # Motivation
 
@@ -40,15 +44,18 @@ The feature is `CSharpInteropMembers` (preview). Emission is automatic by target
 
 # Detailed design
 
-## Condition
+## Opt-in
 
-The compiler emits the members of this RFC when all of these hold:
+A record or union *opts in* in one of two ways:
 
-- the language version supports `CSharpInteropMembers`;
-- a framework reference defines `System.Runtime.CompilerServices.IsExternalInit` (net5.0 and later). The compiler finds it as it finds other optional framework types. A polyfill in a package is not found;
-- the type is a record or a union, and its representation is public. This is the condition under which the all-fields constructor is public today.
+- `[<CLIInterop>]` on the type definition. A signature file repeats it, as for `[<CLIMutable>]`.
+- The compiler switch `--cliinterop+`, set by the MSBuild property `<CLIInterop>true</CLIInterop>`. It opts in every record and union of the project.
 
-When the type is missing, the compiler emits nothing and reports nothing. One condition covers all three members, so netstandard2.x libraries and FSharp.Core do not change.
+The compiler emits the members of this RFC for an opted-in type whose representation is public. Opt-in under a language version without `CSharpInteropMembers` is an error. Without opt-in nothing changes.
+
+`Deconstruct` needs no framework type. When the framework does not define `System.Runtime.CompilerServices.IsExternalInit`, the compiler emits an internal copy.
+
+`[<CLIInterop>]` on another kind of type, or on a type with a non-public representation, is an error, as `[<CLIMutable>]` on a non-record is.
 
 The members are IL-only. F# code does not see them, as it does not see `NewCase` and `Tag`. They are public and carry `[CompilerGenerated]` and `[DebuggerNonUserCode]`.
 
@@ -83,7 +90,7 @@ The compiler MUST NOT emit:
 - `Deconstruct` with an arity that a user `Deconstruct` already has;
 - either member when a field has that name.
 
-No diagnostic is reported. A hand-written ``<Clone>$`` or `Deconstruct` keeps compiling.
+On an opted-in type the compiler warns on such a member: it duplicates a generated one and can be removed. A hand-written ``<Clone>$`` or `Deconstruct` keeps compiling.
 
 # Changes to the F# spec
 
@@ -92,16 +99,15 @@ No diagnostic is reported. A hand-written ``<Clone>$`` or `Deconstruct` keeps co
 
 # Drawbacks
 
-- A recompile with a new SDK changes the public surface of every record and union on net5.0 and later. API-surface monitors report the new members. There is no per-type opt-out, only the language version.
+- A library author must opt in. Until then C# consumers of an existing library gain nothing.
 - A library that reads `PropertyInfo.CanWrite` without a check for `IsExternalInit` now treats record properties as writable. `JsonConvert.PopulateObject` on an existing record now writes fields it skipped before.
 - Assembly size grows by two methods per record, one per immutable field, and one per non-nullary union case.
 - Roslyn fixes the ``<Clone>$`` shape; no specification does.
 
 # Alternatives
 
-- **Opt-in attribute** (`[<CLIRecord>]`, precedent `[<CLIMutable>]`): no surprise on recompile; every library author must add it, and most would not.
-- **Opt-out attribute**: can be added later without a break.
-- **MSBuild property or compiler flag** (precedent `--realsig`): a project-wide switch that moves the decision to the build.
+- **Automatic by target framework** (the first draft of this RFC): no author action, but it changes the public surface of every record and union on recompile, grows assemblies that pure F# solutions never need, and relies on every consumer honouring `modreq(IsExternalInit)`.
+- **Opt-out attribute** under the project switch: can be added later without a break.
 - **A `With(…)` method family** (#683 as filed): needs optional parameters and does not light up C# `with`.
 - **`Deconstruct` only**: no framework dependency and no setter; loses `with`.
 - **`MemberwiseClone` body**: needed only if records gain state outside their fields.
@@ -116,7 +122,10 @@ C# records compile to this exact shape, and Roslyn reads the shape, not an attri
 - Binary: additive. The constructor, `CompilationMapping` and `FSharp.Reflection` do not change.
 - Older F# compilers ignore the members. C# 8 and VB see an unspeakable ``<Clone>$`` and setters they cannot call; they could not call any setter before.
 - System.Text.Json and Newtonsoft.Json construct a record through its single public constructor, as today.
-- FSharp.Core targets netstandard2.0 and netstandard2.1 and does not change.
+- FSharp.Core gains the attribute and does not opt in. Attribute opt-in needs the new FSharp.Core. Switch opt-in does not.
+- Removing the opt-in removes public members. C# binaries that use them break.
+- After opt-in, C# code that deconstructs through an extension `Deconstruct` can bind to the generated instance method when recompiled.
+- A compiler that ignores the `modreq` can call an `init` accessor as an ordinary setter. The internal `IsExternalInit` copy extends this to netstandard2.x and .NET Framework targets.
 
 # Interop
 
@@ -126,11 +135,14 @@ C# 9 and later use `with`, positional patterns and deconstruction on F# records 
 
 ## Diagnostics
 
-None. A user member silently replaces a generated one.
+| Number | Condition | Severity |
+|---|---|---|
+| new | `[<CLIInterop>]` on a type that is not a record or union, or whose representation is not public | error |
+| new | a user ``<Clone>$`` or `Deconstruct` duplicates a generated member on an opted-in type | warning |
 
 ## Tooling
 
-FSharp.Compiler.Service, signature files and `--refonly` do not change; the setters survive `--refonly` like other accessors. Debuggers skip the members because of `[DebuggerNonUserCode]`.
+FSharp.Compiler.Service and `--refonly` do not change. The setters survive `--refonly` like other accessors. Debuggers skip the members because of `[DebuggerNonUserCode]`.
 
 ## Performance
 
@@ -146,8 +158,5 @@ Not applicable.
 
 # Unresolved questions
 
-- `Deconstruct` alone on frameworks without `IsExternalInit`; it would then also reach FSharp.Core.
-- A public polyfilled `IsExternalInit` in a referenced package.
-- Parameter names of `Deconstruct`: camelCase like the constructor, or PascalCase like C# records.
-- FSharp.Core types (`option`, `voption`, `Result`) once FSharp.Core targets a modern framework.
-- The feature name `CSharpInteropMembers` is a placeholder.
+- The names `CLIInterop`, `--cliinterop` and `CSharpInteropMembers` are placeholders.
+- An assembly-level `[<CLIInterop>]` as a third way to opt in, and a per-type exclusion under the project switch.
