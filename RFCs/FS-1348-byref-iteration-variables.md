@@ -34,7 +34,7 @@ Today the loop variable is always a copy: the compiler dereferences the address 
 
 ## Form
 
-The rules apply when the pattern of `for pat in expr do body` is `ident: ty` or `_: ty`, optionally in parentheses, and `ty` is a byref type (a *byref annotation*):
+The rules apply when the pattern of `for pat in expr do body` is `ident: ty` or `_: ty`, optionally in parentheses, and `ty` is `byref<T>`, `inref<T>` or `outref<T>` (a *byref annotation*):
 
 ```fsharp
 for item: _ byref in span do ...     // element type inferred
@@ -56,7 +56,7 @@ for (item: 'T inref) in span do ...
 | collection pattern, `Current: byref<T>` | yes | yes |
 | collection pattern, `Current: inref<T>` | no | yes |
 
-An `inref` variable over a writable source uses the existing implicit byref-to-inref conversion. The collection pattern is resolved as enumerable extraction resolves it today, with intrinsic or extension members. All other sources are errors, including multi-dimensional arrays, ranges and enumerators whose `Current` returns a value (lists, `string`, `seq<'T>`, `List<'T>`).
+An `inref` variable over a writable source uses the existing implicit byref-to-inref conversion. The collection pattern is resolved as enumerable extraction resolves it today, with intrinsic or extension members, and includes byref-like enumerators such as `Span<T>.Enumerator`. The type of `expr` MUST be known when the compiler checks the loop. The compiler does not default an unresolved source to `seq<T>`; it reports an error. All other sources are errors, including multi-dimensional arrays, ranges and enumerators whose `Current` returns a value (lists, `string`, `seq<'T>`, `List<'T>`).
 
 ```fsharp
 [<Struct>]
@@ -112,20 +112,21 @@ finally
     // Dispose, as today
 ```
 
-For an `inref` variable over an array, `ldelema` MUST carry the `readonly.` prefix, so that it skips the array type check and does not throw on a covariant array. Today the compiler emits that prefix only when the element type is a type parameter.
+For an `inref` variable over an array, `ldelema` MUST carry the `readonly.` prefix, so that it skips the array type check and does not throw on a covariant array.
 
 Apart from that prefix, the elaborated forms can be written by hand today. Optimizations MUST preserve the variable's binding to the element address and its annotated `byref` or `inref` capabilities.
 
 ## Sequence, list, array and computation expressions
 
-A byref annotation on a `for` in these forms is an error:
+A byref annotation on a `for` in a sequence, list or array expression is an error:
 
 ```fsharp
 [ for x: int byref in arr -> x ]        // error
-task { for x: int byref in arr do () }  // error
 ```
 
-These forms elaborate the loop variable to a lambda parameter (`Seq.collect`, a builder's `For`), and a byref cannot be one.
+These forms elaborate the loop variable to a lambda parameter (`Seq.collect`), and a byref cannot be one.
+
+Computation expressions do not change: a builder whose `For` takes a delegate such as `delegate of byref<'T> -> unit` already accepts the form.
 
 ## Interactions
 
@@ -135,8 +136,8 @@ These forms elaborate the loop variable to a lambda parameter (`Seq.collect`, a 
 
 # Changes to the F# spec
 
-- [§6.5.6 Sequence Iteration Expressions](https://fsharp.github.io/fslang-spec/expressions/#656-sequence-iteration-expressions): add the rules of [Detailed design](#detailed-design) as the *addressable sequence iteration*.
-- [§14.9 Byref Safety Analysis](https://fsharp.github.io/fslang-spec/inference-procedures/#149-byref-safety-analysis): state that the iteration variable of an addressable sequence iteration is a byref-typed local.
+- [§6.5.6 Sequence Iteration Expressions](https://fsharp.github.io/fslang-spec/expressions/#656-sequence-iteration-expressions): add the rules of [Detailed design](#detailed-design) for a loop with a byref annotation.
+- [§14.9 Byref Safety Analysis](https://fsharp.github.io/fslang-spec/inference-procedures/#149-byref-safety-analysis): state that the iteration variable of such a loop is a byref-typed local.
 
 # Drawbacks
 
@@ -158,7 +159,7 @@ These forms elaborate the loop variable to a lambda parameter (`Seq.collect`, a 
 
 # Compatibility
 
-- Not a breaking change. Every use of the form is an error today (FS0001, or FS0412 when the source's element type is not yet inferred), and older compilers keep reporting it.
+- Not a breaking change. Every use of the form outside a computation expression is an error today (FS0001, or FS0412 when the source's element type is not yet inferred), and older compilers keep reporting it. One exception: on .NET 9 and later, a source of unknown type infers `seq<byref<T>>` with no error ([dotnet/fsharp#20936](https://github.com/dotnet/fsharp/issues/20936)), and the output fails at type load. Under this RFC that loop is an error, see [Sources](#sources).
 - Binaries contain nothing new: `ldelema`, `get_Item`, `get_Current` and byref locals.
 - FSharp.Core does not change.
 
@@ -175,7 +176,7 @@ The feature affects method bodies only. C# collections designed for `foreach (re
 | new | the source is not addressable; the message names the accepted sources |
 | new | `byref` over read-only elements; the message suggests `inref` |
 | new | `outref` annotation |
-| new | byref annotation in a sequence, list, array or computation expression |
+| new | byref annotation in a sequence, list or array expression |
 | new | byref annotation on a pattern other than `ident` or `_` |
 | FS3350 | the feature is off (replaces today's error) |
 | FS0001 | the element type in the annotation differs from the source's |
