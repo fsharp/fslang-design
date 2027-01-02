@@ -29,7 +29,7 @@ tryFindBy ("a".AsSpan ()) map   // 'Alternate = ReadOnlySpan<char>
 
 - A generic F# helper over such an API gives FS0412 when the type argument is a span. Libraries repeat the helper for each type or write it in C#.
 - A type extension of `IEnumerable<'T>` does not compile on .NET 9. The extension cannot restate the constraint of `'T` (FS0957, [dotnet/fsharp#18001](https://github.com/dotnet/fsharp/issues/18001)).
-- An F# override or interface implementation of such a C# method loses the constraint.
+- An F# override or interface implementation of such a C# method gives FS0017.
 - FSharp.Core cannot declare the constraint on functions that are safe for byref-like types, for example `Unchecked.defaultof` and `raise` ([#952](https://github.com/fsharp/fslang-suggestions/issues/952)).
 
 # Detailed design
@@ -91,7 +91,7 @@ type Holder<'T when 'T : allows ref struct>(x: 'T) =
 ## Overrides, interface implementations and extensions
 
 - Signature conformance compares this constraint as any other constraint. FS0341 already reports a mismatch.
-- An override or interface implementation MUST copy the constraint from its slot. The rules above apply to its body. Today the compiler drops the constraint.
+- An override or interface implementation MUST copy the constraint from its slot. The rules above apply to its body. Today the compiler drops the constraint and then reports FS0017, so no existing implementation changes.
 - A type extension MAY restate the constraint of the extended type parameter. Then `type IEnumerable<'T when 'T : allows ref struct> with ...` compiles on .NET 9. [#1390](https://github.com/fsharp/fslang-suggestions/issues/1390) makes the restatement optional.
 
 ## Compilation
@@ -103,7 +103,7 @@ type Holder<'T when 'T : allows ref struct>(x: 'T) =
 
 ## Interactions
 
-- **`inline` and SRTP**: the rules apply to the definition. Thus it is safe to inline it into a caller with a byref-like type argument. Constraint solving does not change. The compiled entry points of a function with member constraints take `FSharpFunc` witnesses or call dynamic helpers ([FS-1071](../FSharp-5.0/FS-1071-witness-passing-quotations.md)), and FSharp.Core does not declare the constraint. The compiler MUST emit these entry points without it. Callers with byref-like type arguments inline the function, and the quotation rule below keeps them out of quotations, so they never reach the entry points.
+- **`inline` and SRTP**: the rules apply to the definition. Thus it is safe to inline it into a caller with a byref-like type argument. Constraint solving does not change. The compiled entry points of a function with member constraints take `FSharpFunc` witnesses or call dynamic helpers ([FS-1071](../FSharp-5.0/FS-1071-witness-passing-quotations.md)), and FSharp.Core does not declare the constraint. The compiler MUST emit these entry points without it. Callers with byref-like type arguments inline the function, and the quotation rule below keeps them out of quotations, so they never reach the entry points. A member constraint MUST NOT have a byref-like type constructed from such a type parameter, such as `Pair<^T>`, in its signature (FS0412). Such a type stays byref-like in the entry points, and `FSharpFunc` cannot take it.
 - **Quotations**: a quotation MUST NOT capture a byref-like value, or call a function with member constraints at a byref-like type argument.
 - **Type providers**: no change.
 - **C# interop**: C# sees `where T : allows ref struct` and can pass `ref struct` type arguments.
@@ -138,7 +138,7 @@ type Holder<'T when 'T : allows ref struct>(x: 'T) =
 
 # Compatibility
 
-- This is not a breaking change. Today the syntax is an error (FS0571). Inference never adds the constraint, and existing definitions do not change.
+- This is not a breaking change. Today the syntax is an error (FS0571), and so is an override or interface implementation of a slot that has the constraint (FS0017). Inference never adds the constraint, and existing definitions do not change.
 - Older compilers and binaries that use the feature: F# before 9 ignores stream B. F# 9 and 10 apply the constraint only to IL type parameters. Both reject byref-like type arguments with FS0412, so neither accepts unsafe code.
 - C# and other .NET languages read the IL flag.
 - FSharp.Core does not change in this RFC.
