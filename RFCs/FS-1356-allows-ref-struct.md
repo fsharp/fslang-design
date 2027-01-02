@@ -70,14 +70,14 @@ A type parameter that allows ref structs accepts two more kinds of type argument
 
 Let `'T` be a type parameter that allows ref structs. In the scope of `'T`, type checking and byref safety analysis treat `'T` as byref-like. A constructed type keeps the classification of its definition. `Pair<'T>` is byref-like. `ISink<'T>` and `Func<'T, int>` are reference types, so code can store and capture them.
 
-Values of type `'T` follow the [FS-1053](../FSharp-4.5/FS-1053-span.md) rules for byref-like values. Code can pass them to methods and functions, return them and bind them to locals. The escape analysis decides where they can flow. F# has no `scoped` modifier, so these parameters are never scoped.
+Values of type `'T` follow the [FS-1053](../FSharp-4.5/FS-1053-span.md) rules for byref-like values. Code can pass them to methods and functions, return them and bind them to locals. The escape analysis decides where they can flow. F# has no `scoped` modifier. A parameter of an override or interface implementation is scoped if its slot declares it `scoped`. Other parameters are never scoped.
 
 Code MUST NOT do these operations on a value of type `'T`:
 
 - Box it, or convert it to `obj`, `ValueType` or an interface type, with `box`, `:>`, `:?>`, `:?` or a type-directed conversion.
 - Store it in a field, except an instance field of a byref-like struct (C# CS8345). Static fields, class `let` bindings, `member val`, captured primary constructor parameters and closures are all fields. Closures come from lambdas, partial applications, object expressions, and sequence and computation expressions.
 - Use it as an array element, a tuple element or a type argument of a type parameter that does not allow ref structs (C# CS9244). Examples are `'T option`, `'T list`, function values `'T -> 'U`, and FSharp.Core operations such as `=`, `compare`, `hash`, `string` and `printf "%A"`.
-- Call a member inherited from `Object` or `ValueType`, or a non-virtual instance interface member, on it (C# CS0029, CS9246). Such a call boxes the receiver unless the type argument overrides the member, which `'T` does not guarantee. Virtual interface members stay constrained calls, as for any type parameter, also with a default body. A byref-like type argument that relies on the default body throws at run time.
+- Call a member inherited from `Object` or `ValueType`, or a non-virtual instance interface member, on it (C# CS0029, CS9246). Such a call boxes the receiver unless the type argument overrides the member, which `'T` does not guarantee. Virtual interface members stay constrained calls, as for any type parameter, also with a default body. A byref-like type argument that relies on the default body throws at run time. A `use` binding calls `Dispose` as a constrained call, without boxing.
 
 ```fsharp
 let pass<'T when 'T : allows ref struct> (x: 'T) = x        // returned like a Span<_> parameter
@@ -104,7 +104,7 @@ type Holder<'T when 'T : allows ref struct>(x: 'T) =
 ## Interactions
 
 - **`inline` and SRTP**: the rules apply to the definition. Thus it is safe to inline it into a caller with a byref-like type argument. Constraint solving does not change. The compiled entry points of a function with member constraints take `FSharpFunc` witnesses or call dynamic helpers ([FS-1071](../FSharp-5.0/FS-1071-witness-passing-quotations.md)), and FSharp.Core does not declare the constraint. The compiler MUST emit these entry points without it. Callers with byref-like type arguments inline the function, and the quotation rule below keeps them out of quotations, so they never reach the entry points.
-- **Quotations**: the compiler rejects a quotation that uses a value of such a type, as for byref-like types.
+- **Quotations**: a quotation MUST NOT capture a byref-like value, or call a function with member constraints at a byref-like type argument.
 - **Type providers**: no change.
 - **C# interop**: C# sees `where T : allows ref struct` and can pass `ref struct` type arguments.
 - **FSharp.Compiler.Service**: `FSharpGenericParameterConstraint.IsAllowsRefStructConstraint` reports the constraint, as for IL type parameters.
@@ -114,7 +114,7 @@ type Holder<'T when 'T : allows ref struct>(x: 'T) =
 - [§5 Types and Type Constraints](https://fsharp.github.io/fslang-spec/types-and-type-constraints/): add `typar ':' allows ref struct` to the `constraint` grammar.
 - [§5.2 Type Constraints](https://fsharp.github.io/fslang-spec/types-and-type-constraints/#52-type-constraints): add *Allows Ref Struct Constraints* with the rules of [Syntax](#syntax) and [Instantiation](#instantiation).
 - [§14.8 Dispatch Slot Checking](https://fsharp.github.io/fslang-spec/inference-procedures/#148-dispatch-slot-checking): copy the constraint from the slot.
-- [§14.9 Byref Safety Analysis](https://fsharp.github.io/fslang-spec/inference-procedures/#149-byref-safety-analysis): replace "Byref types may not be used as generic arguments" with the rule of [Instantiation](#instantiation). Add the rules of [Checking the definition](#checking-the-definition).
+- [§14.9 Byref Safety Analysis](https://fsharp.github.io/fslang-spec/inference-procedures/#149-byref-safety-analysis): keep "Byref types may not be used as generic arguments". Add the rules of [Instantiation](#instantiation) and [Checking the definition](#checking-the-definition).
 
 # Drawbacks
 
