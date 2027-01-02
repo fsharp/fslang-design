@@ -14,7 +14,7 @@ Related: [FS-1043 extension members in SRTP](FS-1043-extension-members-for-opera
 
 C# 14 compiles an `extension` block to a documented metadata shape. This RFC makes F# read that shape and write it.
 
-- F# resolves every member of a C# 14 extension block: methods, properties and operators, instance or static. Today F# resolves only the instance methods.
+- F# resolves every member of a C# extension block: methods, properties, indexers and operators, instance or static. Today F# resolves only the instance methods.
 - An `[<Extension>]` member of an optional type extension, in an `[<Extension>]` module, compiles to that shape with a plain name. F# already uses this placement for C#-style extension members. C# then sees F# extension properties, static extension members and extension operators.
 
 ```fsharp
@@ -31,7 +31,7 @@ module ThingExtensions =
         static member (+) (a: Thing, b: Thing) = Thing(a.Value + b.Value)   // C#: a + b
 ```
 
-The feature is `CSharpExtensionMembers` (preview). It gates emission. Consumption is not gated.
+The feature is `CSharpExtensionMembers` (preview). It gates consumption and emission.
 
 # Motivation
 
@@ -58,14 +58,21 @@ Terms are from the [C# specification](https://github.com/dotnet/csharplang/blob/
 
 Name resolution treats the container as a classic extension class, with these additions:
 
-- For each grouping type it reads each marker type. The marker method gives the receiver type `R` over the type parameters of the marker type.
+- For each grouping type it reads each marker type. The marker method gives the receiver type `R` over the type parameters of the marker type. For a `ref` receiver the call passes `byref<R>`, and for an `in` or `ref readonly` receiver `inref<R>`, as for byref extension members ([FS-1053](../FSharp-4.5/FS-1053-span.md#byref-extension-members)).
 - For each skeleton member whose attribute names the marker type, it finds the implementation method with the rules above. A skeleton without an implementation is not visible.
 - The skeleton is the only extension candidate for its member. The compiler MUST NOT register the implementation method of an instance member as a classic extension method too. Roslyn shadows it the same way. An implementation method with `[Extension]` and no visible skeleton stays a classic extension method. A direct static call to an implementation method stays valid.
-- An instance member becomes an extension member of `R`. A static member becomes a static extension member of `R`, as an F# static extension member. The type arguments of `R` at the use site instantiate the type parameters of the block. A property becomes an extension property. Its accessors are the implementation methods `get_P` and `set_P`.
+- An instance member becomes an extension member of `R`. A static member becomes a static extension member of `R`, as an F# static extension member. F# infers the type parameters of the block from the receiver or the named type and from the arguments, then checks the constraints of the block, as for a classic extension method. A property becomes an extension property. Its accessors are the implementation methods `get_P` and `set_P`.
+
+  ```fsharp
+  Vector128<float32>.Pi   // extension<T>(Vector128<T>) where T : IFloatingPointConstants<T>
+  Vector128<int>.Pi       // error: int does not satisfy IFloatingPointConstants<int>
+  Int32.Two               // extension<T>(T) where T : INumber<T>
+  ```
+- `[DefaultMember]` on a grouping type names its indexer property (`Item` by default). `x[i]` and `x[i] <- v` resolve to it as to an F# extension `Item` property.
 - Member lookup, overload resolution, accessibility, nullness and attributes use the skeleton signature.
 - Code generation calls the implementation method. For an instance member, the receiver is the first argument.
 - Completion and `open type` hide grouping and marker types. Name resolution still accepts their names, as C# does.
-- Priority: an intrinsic member wins over an extension member. F# and C# extension members in scope follow the existing `open` order.
+- Priority: as for F# extension members. F# and C# extension members in scope follow the existing `open` order.
 
 ## Emission
 
@@ -76,12 +83,13 @@ For marked members the compiler emits the shape:
 - The module is the container.
 - Marked members group by receiver type and constraints into grouping types. The grouping and marker type names are content-based hashes of the signature. They are stable between builds and unspeakable.
 - Each marked member gets a skeleton and an implementation method. The skeleton has the F# name, for example `Tripled`. The implementation has a plain name: `Doubled`, `get_Tripled`, `set_Tripled`, `Create`, `op_Addition`. An explicit `[<CompiledName>]` renames the skeleton and the implementation together, and for a property both accessors; C# matches them by name. The F# signature data keeps the source name.
+- The grouping type of a marked instance `Item` property with parameters gets `[DefaultMember]` with its compiled name. C# 15 sees `thing[i]`.
 - The implementation of an instance method also carries `[Extension]`, so F# and C# 13 see a classic extension method. No other implementation carries it.
 - The compiler embeds `ExtensionMarkerAttribute` when the target framework lacks it, as for `IsReadOnlyAttribute`.
 
 With the feature on, the skeleton and the implementation replace the dotted method. Unmarked members compile as today.
 
-Two marked members of one module can compile to the same implementation signature: name, total generic arity (block plus member) and parameter types. `Create(int)` on two receiver types is an example; `Create()` and `Create<T>()` are not. C# reports the same conflict. The compiler MUST report an error.
+A marked member can compile to the same implementation signature as another marked member or a `let` binding of its module: name, total generic arity (block plus member) and parameter types. A static `Create(int)` conflicts with one on another receiver type and with `let Create (x: int)`. `Create()` and `Create<T>()` do not conflict. C# reports the same conflict. The compiler MUST report an error.
 
 A marked member in a nested module gets a warning. A nested module compiles to a nested class, and C# reads extension members only from a top-level container.
 
@@ -121,8 +129,16 @@ A marked member in a nested module gets a warning. A nested module compiles to a
 
 # Compatibility
 
-- The attribute syntax is valid today. Emission and its diagnostics are behind the feature, so a project changes only when it turns the feature on. Then two marked members with the same implementation signature are a new error; today their dotted names differ.
-- Consumption is not gated. A C# 14 extension block in a referenced assembly adds candidates to member lookup and SRTP. Existing code can resolve to a new candidate, as it does when a referenced assembly adds a classic extension method. Gating is an open question.
+- The attribute syntax is valid today. Emission and its diagnostics are behind the feature, so a project changes only when it turns the feature on. Then a marked member that shares an implementation signature with another marked member or a `let` binding is a new error. Today the marked member has a dotted name.
+- Without the feature, F# resolves only the instance methods of a block, as classic extension methods. With the feature, the other members become candidates in member lookup and SRTP, and an existing call can change its target with the same referenced assembly:
+
+  ```fsharp
+  // C#: class Target { public static string S(object x) => "obj"; }
+  //     static class E { extension(Target) { public static string S(int x) => "ext"; } }
+  Target.S 1   // without the feature: S(object). With the feature: the extension S(int). C# picks S(object).
+  ```
+
+  The feature also removes the [FS-1043](FS-1043-extension-members-for-operators-and-srtp-constraints.md#compatibility) assumption that C# code cannot add static extension members.
 - The compiled name of a marked member changes when the library recompiles with the feature on. C# could not call the old name. An F# caller compiled against the old binary must recompile.
 - Older F# compilers reading source: they compile as today, with dotted names.
 - Older F# compilers reading new binaries: they use the F# signature data and call the implementation methods by compiled name. They see grouping types as plain nested types, as the current compiler sees C# blocks.
@@ -142,7 +158,7 @@ A marked member in a nested module gets a warning. A nested module compiles to a
 | new | a marked member in a nested module | warning |
 | new | a marked member is `op_Implicit` or `op_Explicit`; C# ignores it | warning |
 | new | a marked operator without an operand of the receiver type, or not public | warning |
-| new | two marked members of one module compile to the same name, generic arity and parameter types | error |
+| new | a marked member shares an implementation signature with another marked member or a `let` binding of its module | error |
 | FS1215 | a marked operator, language version without FS-1043 | warning, unchanged |
 
 ## Tooling
@@ -164,8 +180,5 @@ Not applicable.
 # Unresolved questions
 
 - Whether the compiler adds `[<Extension>]` to the module for a marked type-extension member, as it does for `let` bindings.
-- Whether to gate consumption. New candidates can change overload resolution in existing code.
 - The hash scheme for the generated names. Roslyn uses XxHash128 of a raw signature string. The same scheme gives the same XML doc IDs from C# and F#.
-- Indexers: extension indexers are preview in C#.
-- Receivers with `byref`/`inref`, which C# encodes as `ref`/`ref readonly` on the marker parameter.
 - The feature name `CSharpExtensionMembers` is a placeholder.
