@@ -7,7 +7,7 @@ The design suggestion [Native interop for C#13 params enhancements](https://gith
 - [ ] [Implementation](https://github.com/dotnet/fsharp/pull/FILL-ME-IN)
 - [x] [Discussion](https://github.com/fsharp/fslang-design/pull/848)
 
-Related: [FS-1338](FS-1338-OverloadResolutionPriorityAttribute.md), [FS-1340](FS-1340-most-concrete-tiebreaker.md), [FS-1093](../FSharp-6.0/FS-1093-additional-conversions.md), [FS-1053](../FSharp-4.5/FS-1053-span.md), [FS-1145](../FSharp.Core-9.0/FS-1145-csharp-collection-expression-support-for-lists-and-sets.md), [FS-1342](https://github.com/fsharp/fslang-design/pull/838) (target-typed collection literals; no dependency, but where both apply, spans are built as in part 1, including the stack storage that FS-1342 does not guarantee).
+Related: [FS-1338](FS-1338-OverloadResolutionPriorityAttribute.md), [FS-1340](FS-1340-most-concrete-tiebreaker.md), [FS-1093](../FSharp-6.0/FS-1093-additional-conversions.md), [FS-1053](../FSharp-4.5/FS-1053-span.md), [FS-1145](../FSharp.Core-9.0/FS-1145-csharp-collection-expression-support-for-lists-and-sets.md), [FS-1342](https://github.com/fsharp/fslang-design/pull/838) (contextual typing for numeric literals; no dependency).
 
 # Summary
 
@@ -64,7 +64,7 @@ The rules cover the span's storage only; converting an element, such as boxing i
 
 ### Values that refer to the span
 
-A span construction is *stack-referring* (FS-1053) unless it is empty or is a `ReadOnlySpan<T>` whose elements are all constants of a type listed in storage rule 1, as in C#. This classification is the same on every target framework, whatever storage the compiler uses. These are the first stack-referring values in F#; the existing FS-1053 limit analysis applies to them, with these additions:
+A span construction is *stack-referring* unless it is empty or is a `ReadOnlySpan<T>` whose elements are all constants of a type listed in storage rule 1, as in C#. This classification is the same on every target framework, whatever storage the compiler uses. These are the first stack-referring values in F#; the `IsByRefLike` safety checks of FS-1053 apply to them, with these additions:
 
 - If a call with a stack-referring argument returns a byref, a byref-like value, or a byref to one, the result refers to the caller's stack. It can be used and bound locally, but it cannot be returned from the enclosing function (FS3228 for byrefs, FS3235 for byref-like values).
 - Such a call cannot also take a `byref` or `outref` to a byref-like value, because the callee can store the span through it (FS3233). This includes the receiver of an instance member of a byref-like struct that is not readonly; today FS3233 does not check receivers. `inref` arguments and readonly receivers are allowed, as in C#.
@@ -94,7 +94,7 @@ The expanded form (elements as trailing unnamed arguments) now exists for every 
 
 These rules stay the same for all shapes: a named params argument (`M(xs = v)`) selects the normal form; in an indexed property setter the params parameter is the last index parameter; a params parameter is never optional or `out`.
 
-F# prefers a candidate without a type-directed conversion before it prefers the normal form, and type inference does not use `op_Implicit`. So an array passed alone to a span-only params member becomes one element when the array itself is a valid element. With `M([<ParamCollection>] xs: ReadOnlySpan<obj>)` and `arr: obj[]`, `M(arr)` passes a one-element span; C# 13 passes the elements. With `arr: int[]`, `ReadOnlyCollection.CreateCollection(arr)` infers `T = int[]`, as in C# 13. C# 14 (first-class spans) passes the elements in both cases. `M(ReadOnlySpan arr)` passes the elements.
+As in C# 13, when the normal form of a `[<ParamCollection>]` member is applicable, including through `op_Implicit`, its expanded form is not a candidate. So with `M([<ParamCollection>] xs: ReadOnlySpan<obj>)` and `arr: obj[]`, `M(arr)` passes the elements, as today. Type inference does not use `op_Implicit`, so with `arr: int[]`, `ReadOnlyCollection.CreateCollection(arr)` infers `T = int[]`, as in C# 13; `ReadOnlyCollection.CreateCollection(ReadOnlySpan arr)` and C# 14 (first-class spans) pass the elements.
 
 ### Overload resolution
 
@@ -290,6 +290,4 @@ Not applicable.
 - Whether to match C# 14 in the [Applicability](#applicability) cases.
 - Whether to adopt C#'s "fewer elements" rule.
 - Whether FS0503 should name the feature when it is off.
-- Whether the read-only interface shapes should use a non-array type if FS-1342 adds one.
-- Whether part 1 should also apply to target-typed collection literals (FS-1342).
 - The feature name `ParamsCollections` is a placeholder.
