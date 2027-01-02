@@ -37,37 +37,32 @@ A spread is allowed in the member list of an object expression, for the primary 
 
 ## Open slots
 
-Dispatch slot inference ([§14.7](https://fsharp.github.io/fslang-spec/#147-dispatch-slot-inference)) assigns each abstract slot of the implemented types to one member list. A slot of a member list is *open* unless:
+Existing dispatch slot inference ([§14.7](https://fsharp.github.io/fslang-spec/#147-dispatch-slot-inference)) determines the instance slots that still require implementation after explicit members, inherited implementations, class defaults, default interface members, and [FS-1336](https://github.com/fsharp/fslang-design/blob/main/RFCs/FS-1336-Implement-Equally-Named-Abstract-Slots.md) equally named-slot processing. Those slots are *open*. An optional, non-reabstracted slot covered by the selected default interface implementation is closed; a reabstracted slot remains open. Static abstract slots are outside this RFC.
 
-- an explicit member of the same list implements it;
-- a base class implementation is inherited ([§8.14.3](https://fsharp.github.io/fslang-spec/#8143-interface-implementations));
-- it has a `default` implementation in the implemented class or a base class;
-- a default interface member covers it ([FS-1074](https://github.com/fsharp/fslang-design/blob/main/FSharp-5.0/FS-1074-default-interface-member-consumption.md), [FS-1336](https://github.com/fsharp/fslang-design/blob/main/RFCs/FS-1336-Implement-Equally-Named-Abstract-Slots.md));
-- it is static abstract.
-
-Property getters and setters, and event adders and removers, are separate slots.
+Property getters and setters, and event adders and removers, are separate slots. Event forwarding preserves the sender value raised by the source; it does not substitute the wrapper.
 
 ## Resolution
 
 A spread `...src`, with `src : τ`, *provides* an open slot when the forwarding member type-checks under the rules for member bodies ([§8.13](https://fsharp.github.io/fslang-spec/#813-members), [§14.4](https://fsharp.github.io/fslang-spec/#144-method-application-resolution)):
 
 ```fsharp
-member _.M<'T..>(x1 : p1, ..., xN : pN) : r = src.M(x1, ..., xN)   // method
+member _.M<'T..>(x1 : p1, ..., xN : pN) : r = src.M<'T..>(x1, ..., xN) // generic method
 member _.M (x1 : p1) (y1 : q1) : r = src.M x1 y1                   // method, several argument groups
+member _.M(x1 : p1) : r = &src.M(&x1)                              // method, byref p1 and byref r
 member _.P with get () : r = src.P                                 // property getter
 member _.P with set (v : r) = src.P <- v                           // property setter
 member _.Item with get (x : i) : r = src.Item(x)                   // indexer, setter likewise
 [<CLIEvent>] member _.E = src.E                                    // CLI event
 ```
 
-`p1 ... pN`, `q1`, `i` and `r` are the slot types, instantiated with the type arguments of the implemented type. `'T..` are fresh type parameters with the slot's constraints. Two rules make resolution narrower than for a hand-written member:
+`p1 ... pN`, `q1`, `i` and `r` are the slot types after the implemented type is instantiated. `'T..` are fresh slot method type parameters with the slot constraints. When a source candidate has the same method-generic arity, the generated call passes these type arguments positionally and the slot constraints must imply the candidate constraints. Other generic candidates use ordinary inference from the slot arguments and expected result. A compatible nongeneric candidate remains eligible for every slot instantiation. Two further rules constrain resolution:
 
-1. Only intrinsic instance members of `τ` participate: declared and inherited members (record fields included), members of inherited interfaces, and members from the subtype constraints of a type parameter (`'T :> I`). Extension members are ignored, as in FS-1151, so a spread does not depend on open modules, and LINQ `Contains` cannot fill a slot.
+1. Candidate lookup is the ordinary qualified instance-member lookup at the spread site: intrinsic members have normal priority over applicable in-scope extension members. Declared and inherited members, record fields, inherited-interface members, and members from declared subtype constraints (`'T :> I`) participate. Declared SRTP member constraints do not; supporting them requires separate trait-call elaboration.
 2. The only conversion of the result is coercion to a supertype, including boxing; `op_Implicit` and numeric widening do not apply. Arguments convert as in a hand-written forwarder, type-directed conversions included.
 
-Overloads, generic methods (the slot's constraints must satisfy the method's), byrefs, optional and `ParamArray` parameters and accessibility work as in the hand-written member. An ambiguous overload, or a member with the right name but an incompatible signature, does not provide the slot. When `inner : IList<'T>` is spread into `IList<'T>`, `inner.GetEnumerator ()` provides both `IEnumerable<'T>.GetEnumerator` and, coerced to `IEnumerator`, `IEnumerable.GetEnumerator`; for a `ResizeArray<'T>` source the coercion boxes the struct enumerator.
+Overloads, accessibility, and byref parameters otherwise follow the handwritten forwarding form. A generated optional call uses `?x = x`; a `ParamArray` value is passed as the existing array, not expanded. An ambiguous overload, or a same-name member whose forwarding form does not type-check, does not provide the slot. When `inner : IList<'T>` is spread into `IList<'T>`, `inner.GetEnumerator ()` provides both `IEnumerable<'T>.GetEnumerator` and, coerced to `IEnumerator`, `IEnumerable.GetEnumerator`; for a `ResizeArray<'T>` source the coercion boxes the struct enumerator.
 
-The static type of `src` must be known at the spread; otherwise an error asks for an annotation. With nullness checking on, a nullable `src` is an error, as in FS-1151. The interface implementations of an F# class are explicit and not visible through the class type; `...(src :> I)` spreads them.
+The static type of `src` must be known at the spread; otherwise an error asks for an annotation. With nullness checking on, a nullable `src` is an error, as in FS-1151. A forwarder that type-checks with warnings, such as FS3261 or FS0044, still provides the slot, and the spread reports the warnings. Explicit interface implementations, including those of an F# class, are not visible through the class type; `...(src :> I)` spreads them.
 
 ```fsharp
 type IName = abstract Name : string
@@ -104,13 +99,13 @@ let service (log : ILog) (impl : IService) =
 
 ## Evaluation and elaboration
 
-Each source is evaluated exactly once, also when it implements no slot. A struct source is captured by value, so a mutating call works on a defensive copy, as in a hand-written forwarder.
+Each source is evaluated exactly once, even when it implements no final slot. A reference source preserves object identity. A value source is captured by value and has the same receiver behavior as an immutable handwritten capture.
 
 - **Object expressions**: before construction, after the base constructor arguments, in textual order across all clauses. The value is bound to a generated immutable local that the members capture.
-- **Classes**: once per instance, as a `let` binding after the explicit `let` and `do` bindings, in textual order. The source follows the initialization rules of `let` bindings; `...this` requires `as this` and gets its runtime initialization checks.
-- **Structs**: a struct has no `let` bindings (FS0901) and no `as this` (FS0658), so a source that needs storage is an error. A constructor parameter, upcast or not, or an immutable module-level value is allowed.
+- **Classes**: evaluate sources once per instance after the explicit `let` and `do` bindings, in textual order. Values used by generated members are stored as needed; constructor parameters and immutable `let` values are not field-free. `...this` requires `as this`, uses no extra field, and keeps the existing runtime initialization checks.
+- **Structs**: a constructor parameter is stored in a field when needed. An immutable module-level or static value is also allowed. Another source that needs per-instance storage is an error.
 
-A `let mutable` or `val mutable` source is an error: a spread captures the value, and capturing a value that is later reassigned is the best-known pitfall of Kotlin `by`. Explicit members can still forward to a mutable value.
+A source is not rejected because it reads a mutable location. The spread captures the evaluated value; later replacement of that location does not retarget the spread, while mutations of a captured reference object remain visible. Use explicit members for live delegation.
 
 The forwarders are ordinary object expression methods or explicit interface implementations, compiled as hand-written ones and marked with `CompilerGeneratedAttribute` and `DebuggerNonUserCodeAttribute`.
 
@@ -120,18 +115,18 @@ The forwarders are ordinary object expression methods or explicit interface impl
 - **Quotations**: object expressions cannot be quoted (FS0449). Under `[<ReflectedDefinition>]`, the forwarders of a class get reflected definitions, as hand-written members do.
 - **Type providers**: members of provided types participate as intrinsic members.
 - **C#** sees ordinary interface implementations.
-- **Tooling**: `SynMemberDefn.Spread` holds the `SynExprSpread` of FS-1151. Go-to-implementation on a slot, and find-all-references on a slot or a source member, include the spreads that use them. Hover on `...src` lists the implemented slots. Forwarders have no sequence points and the generated local or field is hidden, so stepping goes into the source member; a breakpoint on a spread binds to the source evaluation. An unprovided slot does not stop checking.
+- **Tooling**: Go-to-implementation on a slot, and find-all-references on a slot or a source member, include the spreads that use them. Hover on `...src` lists the implemented slots. Stepping skips the forwarders into the source member, and the generated local or field is hidden; a breakpoint on a spread binds to the source evaluation. An unprovided slot does not stop checking.
 
 # Changes to the F# spec
 
 - §6.3.8 and §6.9.13 Object Expressions, §8.14.3 Interface Implementations: the grammar, and [Evaluation and elaboration](#evaluation-and-elaboration).
 - §14.7 Dispatch Slot Inference: [Open slots](#open-slots), [Resolution](#resolution) and [Composition](#composition), after inference for explicit members and before member bodies are checked.
-- §14.8 Dispatch Slot Checking: the dispatch map includes the generated mappings; the one-to-one requirement is unchanged.
+- §14.8 Dispatch Slot Checking: the dispatch map includes the generated mappings; the one-to-one requirement is unchanged. Remove the published prohibition on byref use in object-expression member implementations, because the current compiler accepts handwritten byref implementations and generated forwarders use the same behavior.
 
 # Drawbacks
 
 - `...` copies fields of records but forwards calls of interfaces.
-- Matching by name and signature is implicit: a source member that matches by accident is used.
+- Matching by name and signature is implicit: a source or in-scope extension member that matches by accident is used, and changing open modules can change selection.
 - A changed source member changes the target silently. A removed one gives an error at the spread, or silently moves the slot to an earlier spread that provides it.
 
 # Alternatives
@@ -169,11 +164,11 @@ See [Interactions](#interactions).
 | FS3902, FS3899 | error | spread in an unsupported member list; no source after `...` |
 | new | error | type of the source not known at the spread |
 | new | error | nullable source |
-| new | error | no primary constructor; struct source that needs storage |
-| new | error | `let mutable` or `val mutable` source |
+| new | error | struct source is neither a constructor parameter nor an immutable module-level or static value |
+| new | info, off by default | source reads a mutable location; the spread keeps the value read at construction |
 | new | error | open slot not provided; names the spread sources (replaces FS0365/FS0366 when the list has spreads) |
 | new | warning | spread implements no slot, e.g. `{ new obj () with ...x }`, or every slot it provides is shadowed |
-| new | info, off by default | slot provided by more than one spread, at the shadowed spread |
+| new | warning | slot provided by more than one spread; report at the later, shadowing spread and attach the earlier provider as a related range |
 | new | info, off by default | source member with the slot's name but an incompatible signature, for a slot that is not provided |
 
 The existing dispatch slot diagnostics (FS0017, FS0357–FS0361, FS0365–FS0367, FS0370, FS3213) still apply to explicit members.
@@ -184,11 +179,11 @@ See [Interactions](#interactions).
 
 ## Performance
 
-Code without spreads does not change. Each spread costs one member lookup and one method application resolution per open slot, as hand-written members do. At run time a forwarder costs one call; a class spread may add one field, but needs none for a constructor parameter, an immutable `let` value or `this`.
+Code without spreads does not change. Compile-time work is bounded by the number of spreads, open slots, and candidates considered by normal member resolution. Runtime calls are the same as handwritten forwarders. A captured constructor parameter or class `let` value normally uses an instance field; `this` and immutable module-level or static values add no instance field.
 
 ## Scaling
 
-Up to about 50 slots per interface (COM interfaces 100 or more) and 3 spreads per member list.
+Tests and benchmarks must cover large COM interfaces, machine-generated member lists, many spreads, and overload-heavy sources. No fixed slot or spread limit is proposed.
 
 ## Culture-aware formatting/parsing
 
@@ -196,9 +191,4 @@ Not applicable.
 
 # Unresolved questions
 
-1. **Extension members**: ignored here; in [#847](https://github.com/fsharp/fslang-design/discussions/847), T-Gro and brianrourkeboll prefer to include them, because the target slot directs resolution.
-2. **Mutable sources**: an error here; T-Gro and brianrourkeboll prefer to allow them, with a warning or info about the copy.
-3. **Records and other types without a primary constructor**: not supported here; T-Gro asks for records. Sources that need no storage, such as module values, could work without a primary constructor.
-4. **SRTP**: whether a source of an inline type parameter with member constraints provides slots through those constraints.
-5. **Shadowing diagnostic**: an off-by-default info at the shadowed spread here. FS-1151 reports FS3905 and FS3907 at the shadowing spread, and in #1245 dsyme agreed that a warning on conflicts is essential.
-6. **Style**: whether a spread after an explicit member gets a warning.
+1. **Types without a primary constructor (blocking)**: choose and specify construction-time evaluate-once rules and a self identifier for records, unions, and classes with only explicit constructors. Until this is resolved, these forms are outside the RFC; allowing only storage-free sources does not define when their source effects occur.
