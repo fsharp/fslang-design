@@ -28,7 +28,7 @@ Every tuple type has a *kind*: struct or reference. During inference, a kind can
 
 When a tuple pattern without `struct` is checked against a tuple type, it takes that kind, determined or not. Otherwise, its type is a tuple type with a new undetermined kind. `struct (p1, ..., pn)` is struct, as today.
 
-Lambda parameter groups `fun (a, b) ->` are tuple patterns. The fields of a union case or exception with two or more fields (`Case (a, b)`) are not tuple patterns. Anonymous records are out of scope: their struct-ness is part of the type identity.
+Lambda parameter groups `fun (a, b) ->` are tuple patterns. The fields of a union case or exception with two or more fields (`Case (a, b)`) are not tuple patterns.
 
 ## Argument lists
 
@@ -42,12 +42,18 @@ A tuple expression without `struct` takes the kind of a tuple expected type, det
 
 1. **Unification.** When two tuple types unify, or one must subsume the other, their kinds unify. An undetermined kind takes the other kind; two undetermined kinds become one. Struct against reference gives today's error there (FS0001, or FS0193 at a subsumption).
 2. **Constraints.** `'T : struct`, `'T : unmanaged`, `'T : (new: unit -> 'T)`, and a coercion or subtype constraint to `System.ValueType`, decide struct. `'T : not struct` decides reference.
-3. **Observation.** Any other step whose result depends on the kind first makes an undetermined kind reference. A test whether two tuple types could unify does not depend on it. Such steps include member lookup (`v.Item1`), an SRTP constraint whose support is the tuple type, the argument count of an overloaded method used as a function value (`v |> Math.Max`), the `op_Implicit` search (FS-1093) between a tuple type and a non-tuple type, coercions, type tests and subtype constraints to a non-tuple type that is not a type variable (`:> obj`, `:?`, `#I`, a method parameter of such a type), and a use of a function value whose tuple domain has a non-sealed element type that is not a type variable (§14.4.3). Condensation (§14.6.8) reads an undetermined tuple domain as reference without deciding it.
-4. **Overload resolution.** Phase 1 reads every undetermined kind in the call as reference: in argument and parameter types and, where resolution compares return types (`op_Explicit`, `op_Implicit`, `[<AllowOverloadOnReturnType>]` in preview, unfilled out arguments), in return types. If a candidate applies, these kinds become reference. Otherwise, phase 2 resolves again with the kinds undetermined, and rules 1 to 3 apply to the selected candidate. If phase 2 also fails, the phase 1 error is reported. The same two phases resolve SRTP member constraints. Lambda argument inference from candidates filters with phase 1, then phase 2 if none remains; this filtering decides no kinds. With one candidate and no return-type comparison, rules 1 to 3 apply.
+3. **Observation.** Any other step whose result depends on the kind first makes an undetermined kind reference. A test whether two tuple types could unify does not depend on it. Condensation (§14.6.8) reads an undetermined tuple domain as reference without deciding it. Steps that depend on the kind include:
+   - member lookup (`v.Item1`);
+   - an SRTP constraint whose support is the tuple type;
+   - the argument count of an overloaded method used as a function value (`v |> Math.Max`);
+   - the `op_Implicit` search (FS-1093) between a tuple type and a non-tuple type;
+   - coercions, type tests and subtype constraints to a non-tuple type that is not a type variable (`:> obj`, `:?`, `#I`, a method parameter of such a type);
+   - a use of a function value whose tuple domain has a non-sealed element type that is not a type variable (§14.4.3).
+4. **Overload resolution.** Phase 1 reads every undetermined kind in the call as reference. These kinds are in the argument types and in the parameter types of every candidate. Where resolution compares return types (`op_Explicit`, `op_Implicit`, `[<AllowOverloadOnReturnType>]` in preview, unfilled out arguments), they are also in the return types. If a candidate applies, these kinds become reference. Otherwise, phase 2 resolves again with the kinds undetermined, and rules 1 to 3 apply to the selected candidate. If phase 2 also fails, the compiler reports the phase 1 error. The same two phases resolve SRTP member constraints. Lambda argument inference from candidates filters with phase 1, then phase 2 if none remains; this filtering decides no kinds. With one candidate and no return-type comparison, rules 1 to 3 apply.
 
 ## When an undetermined kind becomes reference
 
-Kinds are never generalized, including in `inline` functions (FS-1006). An undetermined kind becomes reference when its declaration has been checked: a module-level `let`, `let rec` or `do`, or a type definition group with its `let` bindings and members; in a `module rec` or `namespace rec`, it is the recursive group. Until then, any later code in the declaration can decide the kind, even after a local function is generalized.
+The compiler never generalizes kinds, not even in `inline` functions (FS-1006). An undetermined kind becomes reference when the compiler has checked its declaration. The declaration is a module-level `let`, `let rec` or `do`, or a type definition group with its `let` bindings and members. In a `module rec` or `namespace rec`, it is the recursive group. Until then, any later code in the declaration can decide the kind, even after the compiler has generalized a local function.
 
 ## Compiled form
 
@@ -74,27 +80,29 @@ A lambda parameter group of struct kind compiles to one `ValueTuple<...>` parame
 ## Interactions
 
 - **Quotations**: a struct pattern or lambda group quotes as `match` on a struct tuple or `fun ((a, b))` does today; a reference lambda group keeps `Lambda (tupledArg, ...)`.
-- **SRTP**: [rules 3 and 4](#how-a-kind-is-decided). With [FS-1342](https://github.com/fsharp/fslang-design/pull/844), `fst v` on an undetermined kind selects the reference overload in phase 1.
+- **SRTP**: [rules 3 and 4](#how-a-kind-is-decided). With [FS-1358](https://github.com/fsharp/fslang-design/pull/844), `fst v` on an undetermined kind selects the reference overload in phase 1.
 - **Type providers**: provided types have determined kinds; provided methods are ordinary overload candidates.
 - **Signature files** do not decide kinds ([deadline](#when-an-undetermined-kind-becomes-reference)): `val f: struct (int * int) -> int` against `let f v = let a, b = v in a + b` stays FS0034.
-- **[FS-1344](https://github.com/fsharp/fslang-design/pull/840)** (`Deconstruct` patterns): its unknown-input case gets an undetermined kind, and this RFC rejects its right-hand-side-first option ([Alternatives](#alternatives)).
+- **[FS-1344](https://github.com/fsharp/fslang-design/pull/840)** (`Deconstruct` patterns): its unknown-input case gets an undetermined kind. Both RFCs check the pattern before the right-hand side.
 
 # Changes to the F# spec
 
 - §5.1.3.1: point "is inferred" to a new §7 section with [Tuple patterns](#tuple-patterns) and [Argument lists](#argument-lists).
 - §6.3.2: replace the pseudo-type `S` with [Tuple expressions](#tuple-expressions). §14.11: a pattern or lambda parameter group of struct kind has tuple length 1 ([Compiled form](#compiled-form)).
 - §14.5: rules 1 to 3. §14.4 and §14.5.4: rule 4. §14.1.5, §14.2.3, §14.4.3 and §14.6.8: the cases of rule 3.
+- §14.6.4, step 2: a head pattern `(p1, ..., pn)` stays an [argument list](#argument-lists).
 - §14.6.7 Generalization: add [the deadline](#when-an-undetermined-kind-becomes-reference).
 
 # Drawbacks
 
 - Code after a pattern can decide its kind. A step of rules 3 or 4 before that code fixes reference: `let a, b = v in Console.WriteLine v; takesStruct v` still fails.
-- The compiled signature of a member or function can depend on later code in its declaration, such as another member's body. Public APIs should annotate tuple parameters. A body edit can be a rude edit for Hot Reload.
+- The compiled signature of a member or function can depend on later code in its declaration, such as another member's body. Public APIs SHOULD annotate tuple parameters. A body edit can be a rude edit for Hot Reload.
 
 # Alternatives
 
 - **Status quo**: write `struct (a, b)`; `fun ((a, b)) ->` works only for a known domain.
 - **Infer only lambda parameter groups from a known type** (Don Syme's first step; closed draft [dotnet/fsharp#18194](https://github.com/dotnet/fsharp/pull/18194)). This misses `let`, `List.map (fun (a, b) -> ...) xs` and later uses.
+- **Also infer argument lists** (`let f (a, b) = ...`, `member _.M (a, b) = ...`): every tupled function and member head would get a kind variable. A later call in the same declaration could then turn the two `int` parameters of `f` into one `ValueTuple` parameter. Member arguments bind to parameters by position and name (§14.4), not as one tuple value.
 - **Decide after the right-hand side**, or **check it first**. The first misses `let g v = let a, b = v in takesStruct v`. The second breaks `let (a: int64), b = 1, 2`, which gives `1L` today.
 - **Also defer tuple expressions** (§6.3.2 `S` for all of them): outside the scope of #988.
 - **Overload resolution without phase 2**: simpler and equally compatible, but `O.M v` with `struct (int * int)` and `string` overloads stays FS0041.
@@ -109,7 +117,7 @@ A lambda parameter group of struct kind compiles to one `ValueTuple<...>` parame
 
 # Compatibility
 
-- **Not breaking.** (1) In a program that compiles today, nothing decides struct for a pattern without a known tuple type: rule 1 with a struct tuple, rule 2 and phase 2 of rule 4 all fail on a reference tuple. In overload resolution, where such a failure only removes a candidate, phase 1 keeps today's candidates. (2) Every other step, and the deadline, treats an undetermined kind as reference.
+- **Not breaking.** (1) In a program that compiles today, nothing decides struct for a pattern without a known tuple type. Rule 1 with a struct tuple, rule 2 and phase 2 of rule 4 all fail on a reference tuple. In overload resolution, where such a failure only removes a candidate, phase 1 keeps today's candidates. (2) Every other step, and the deadline, treats an undetermined kind as reference.
 - Programs that fail today with FS0001, FS0193 or FS0041 can compile. Older compilers, and this one with the feature off, report these errors as today.
 - **Binaries**: kinds are determined before code generation; the metadata format does not change.
 
@@ -126,7 +134,7 @@ No new diagnostics; [rule 1](#how-a-kind-is-decided) says where a conflict is re
 ## Tooling
 
 - **Tooltips and FCS queries** show final kinds. Inference messages and kinds left undetermined by errors show reference.
-- **Parenthesis analyzers and formatters** ([#988](https://github.com/fsharp/fslang-suggestions/issues/988#issuecomment-1754880263)): the FCS unnecessary-parentheses check reports the inner parentheses of `fun ((a, b))` today, though removing them breaks struct arguments. It must report them only when the feature is on. Tools must not remove `struct` from a pattern without type information.
+- **Parenthesis analyzers and formatters** ([#988](https://github.com/fsharp/fslang-suggestions/issues/988#issuecomment-1754880263)): the FCS unnecessary-parentheses check reports the inner parentheses of `fun ((a, b))` today, though removing them breaks struct arguments. It MUST report them only when the feature is on. Tools MUST NOT remove `struct` from a pattern without type information.
 - **Refactorings** between `let f = fun (a, b) ->` and `let f (a, b) =` can change the kind. An incomplete `v.` decides reference until completed; completion, navigation and colorization do not change.
 - **Debugging**: patterns bind the same locals. Parameters follow [Compiled form](#compiled-form).
 
@@ -146,4 +154,3 @@ Not applicable.
 
 - Should a kind conflict show, as a related location, the code that decided the kind?
 - Should a public member with an inferred tuple parameter kind get an informational diagnostic?
-- When phase 1 succeeds, should it commit undetermined kinds read from rejected candidates, or only those read from the selected candidate?
