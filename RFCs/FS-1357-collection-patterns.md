@@ -13,7 +13,7 @@ List and array patterns apply to other collection types when the compiler knows 
 
 # Motivation
 
-Code that matches an `ImmutableArray<'T>`, a `ReadOnlySpan<char>` or a lazy list needs an active pattern for each type. An active pattern cannot return a `Span` or a `ReadOnlySpan`, because `option`, `voption` and `Choice` are not byref-like (error FS3301). It allocates its result unless it is a struct partial pattern. [FS-1094](FS-1094-immarray.md) leaves the patterns of `immarray` to this extension (unresolved question 4). Suggestion [#619](https://github.com/fsharp/fslang-suggestions/issues/619) names "list pattern syntax against indexable data-structures" as the condition for matching without a copy. [FS-1342](https://github.com/fsharp/fslang-design/pull/838) gives the construction side, target-typed `[ ]`, and does not change patterns.
+Code that matches an `ImmutableArray<'T>`, a `ReadOnlySpan<char>` or a lazy list needs active patterns for each type. Only a single-case total active pattern can return a span: a multi-case or partial one gets error FS3301. Suggestion [#619](https://github.com/fsharp/fslang-suggestions/issues/619) gives "list pattern syntax against indexable data-structures" as an example of performant matching on immutable arrays.
 
 ```fsharp
 let rec sum (xs: ReadOnlySpan<int>) =
@@ -77,7 +77,7 @@ For `n` element patterns before a spread, `j` element patterns after it, and the
 | `[| p0; …; pn-1 |]` | `x.Length = n` | `pi` on `x[i]` |
 | `[| p0; …; pn-1; ...ps; q0; …; qj-1 |]` | `x.Length >= n + j` | `pi` on `x[i]`, `qi` on `x[x.Length - j + i]`, `ps` on the slice at `n` of length `x.Length - n - j` |
 
-The compiler evaluates `x.Length` once for the exact-length tests and once for the spread tests of one scrutinee.
+The compiler evaluates `x.Length` once per scrutinee.
 
 ```fsharp
 let parse (s: string) =
@@ -100,7 +100,7 @@ The slice has the return type of that member, and the pattern adds no cost to th
 
 ## Null
 
-A collection pattern reads a member of the scrutinee. A null scrutinee throws `NullReferenceException`, as `x.Length` does. With nullness checking, a scrutinee of type `T | null` gets the nullness warning of a member access. A `null` pattern before the collection patterns removes the warning.
+A collection pattern reads a member of the scrutinee. A null scrutinee throws `NullReferenceException`, as `x.Length` does. An array keeps its current null test: a null array matches no array pattern. With nullness checking, a scrutinee of type `T | null` gets the nullness warning of a member access. A `null` pattern before the collection patterns removes the warning.
 
 ## Exhaustiveness and redundancy
 
@@ -128,11 +128,10 @@ Each collection pattern lowers to a `let` of the test value (`x.IsEmpty`, `x.Len
 - The rest of an array has type `Span<'T>`, not `'T[]`. A recursive function over the rest takes a span.
 - Three name-based protocols (`IsEmpty`/`Head`/`Tail`, `Length`/indexer, slice members), as `GetEnumerator` and `GetSlice` today.
 - A type whose `Slice` copies makes `...rest` copy.
-- The pattern-match compiler gets a new path kind for member-based tests.
 
 # Alternatives
 
-- Active patterns, the status quo: one per type, no byref-like result, an allocation per match, no completeness for partial patterns.
+- Active patterns, the status quo: a set of patterns per collection type, and no completeness for partial patterns.
 - `x :: xs` on indexable types ([#1088](https://github.com/fsharp/fslang-suggestions/issues/1088)): `xs` is a copy, or a span of another type than `x`. The suggestion excludes it.
 - A rest that copies, with the type of the scrutinee (C#, `RuntimeHelpers.GetSubArray`): O(n) per level, so a recursion over the rest is O(n²).
 - A new bracket form, `[: … :]` of the earlier FS-1094 text: a third syntax for one type, withdrawn in [discussion #528](https://github.com/fsharp/fslang-design/discussions/528).
@@ -150,6 +149,7 @@ Each collection pattern lowers to a `let` of the test value (`x.IsEmpty`, `x.Len
 
 - Not a breaking change: a program that the feature accepts is a type error today, and a program that type-checks today keeps its elaboration.
 - A previous compiler reports a syntax error on `...` in a pattern, and a type error on a collection pattern for a type that is not a list or an array.
+- With a `--langversion` that does not have the feature, the compiler reports an error on a spread element and on a collection pattern for a type that is not a list or an array.
 - Compiled binaries contain member calls, `let` bindings and constant switches. A previous compiler consumes them, also in inline functions.
 - FSharp.Core does not change.
 
