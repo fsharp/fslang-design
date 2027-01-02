@@ -12,7 +12,7 @@ This RFC covers the suggestions [#362](https://github.com/fsharp/fslang-suggesti
 
 # Summary
 
-Struct types can declare a parameterless constructor as `new() = ...` or `type S() = ...`. Primary-constructor structs can contain instance `let`, `do` and `member val` definitions, the F# counterpart of C# struct field initializers. Constructor accessibility, `S()` behavior, generic constraints and diagnostics remain unresolved. The feature is gated behind `--langversion:preview`.
+Struct types can declare a parameterless constructor as `new() = ...` or `type S() = ...`. Primary-constructor structs can contain instance `let`, `do` and `member val` definitions, the F# counterpart of C# struct field initializers. `S()` calls a public parameterless constructor. Where `S()` still zero-initializes, the compiler warns. Zero-initialization that skips a constructor or initializers also warns in arrays, fields, omitted optional arguments and `new` constraints. The treatment of non-public imported constructors remains unresolved. The feature is gated behind `--langversion:preview`.
 
 # Motivation
 
@@ -88,44 +88,51 @@ The proposed rule requires a parameterless struct constructor to be public, incl
 
 ## Meaning of `S()`
 
-For a struct type `S`, the proposed resolution of `S()` and `new S()` is as follows ([§6.4.2](https://fsharp.github.io/fslang-spec/expressions/#642-object-construction-expressions)):
+For a struct type `S`, `S()` and `new S()` resolve as follows ([§6.4.2](https://fsharp.github.io/fslang-spec/expressions/#642-object-construction-expressions)):
 
-1. If `S` has a public parameterless constructor or initializers, the candidates are the accessible declared constructors. If `S` has initializers and no candidate applies, a new error suggests `Unchecked.defaultof<S>`.
-2. Otherwise zero-initialization is also a candidate, as today.
+1. If `S` has a public parameterless constructor, `S()` calls it. A constructor with only optional or `ParamArray` parameters is not parameterless, as in C#. For a non-public imported constructor, see *Accessibility*.
+2. Otherwise, if `S` is an F# struct with initializers, the candidates are the accessible declared constructors. If none applies, the compiler reports an error.
+3. Otherwise, where `S()` zero-initializes today, it still does, and the compiler reports the *zero-initialization warning*. The warning is on by default.
 
-The warning for rule 2, when enabled, suggests `Unchecked.defaultof<S>`. Its default policy remains unresolved:
+Both diagnostics suggest `Unchecked.defaultof<S>`, and a code fix applies it. F# metadata records whether a struct has initializers, so rule 2 applies across assemblies.
 
-- Keep the warning off by default for all structs.
-- Enable the warning by default whenever `S()` zero-initializes.
-- Enable the warning by default only for an F# struct that declares a constructor. Keep it off by default for other structs.
+`<@ S() @>` is `Expr.NewObject` when `S()` calls a constructor and `Expr.DefaultValue` when it zero-initializes, as for C# structs today.
 
-A constructor with only optional or `ParamArray` parameters is not parameterless. Under rule 2, `S()` prefers zero-initialization to it, as today and in C#. The treatment of an imported non-public parameterless constructor depends on the unresolved accessibility choice. F# metadata records whether a struct has initializers, so rule 1 works across assemblies.
+## Zero-initialization
 
-Under the proposed resolution, `<@ S() @>` is `Expr.NewObject` when `S()` calls a constructor and `Expr.DefaultValue` otherwise, as for C# structs today.
+A struct *has construction code* when it has a public parameterless constructor or initializers. A struct with a field of such a type also has construction code. Zero-initialization skips that code. For a struct with construction code, the compiler reports the zero-initialization warning at:
 
-`Unchecked.defaultof`, `Array.zeroCreate`, `[<DefaultValue>]` fields, fields of struct type in other structs and omitted `[<Optional>]` arguments still zero-initialize, as in C#.
+- `Array.zeroCreate<S>` and the `Array2D`, `Array3D` and `Array4D` variants.
+- A `[<DefaultValue>]` field of type `S`.
+- An omitted `[<Optional>]` argument of type `S`.
+- A `new` constraint that `S` meets by zero-initialization.
+
+`Unchecked.defaultof<S>` zero-initializes without a diagnostic. Its name states the intent, and it is the target of the code fixes.
 
 ## Generic code
 
-`'T : struct` does not change. Whether a struct with initializers and no parameterless constructor satisfies `'T : (new : unit -> 'T)` remains unresolved. The proposed rule lets the struct satisfy this constraint, as in C#. Under this proposal, `new 'T()` continues to call `Activator.CreateInstance<'T>()`. On .NET Core and later, this runs a public parameterless struct constructor. For .NET Framework, see the C# proposal. SRTP cannot refer to constructors.
+`'T : struct` does not change. A struct satisfies `'T : (new : unit -> 'T)` when it has a public parameterless constructor, or when it has no initializers and all its fields admit default initialization. F# imports the C# `struct` constraint with `'T : (new : unit -> 'T)`, so `Nullable<S>` and other C# `where T : struct` APIs reject a struct with initializers and no public parameterless constructor. `new 'T()` calls `Activator.CreateInstance<'T>()`, which runs a public parameterless struct constructor on .NET Core and later. For .NET Framework, see the C# proposal. SRTP cannot refer to constructors.
 
 # Changes to the F# spec
 
-- [§8.8](https://fsharp.github.io/fslang-spec/type-definitions/#88-struct-type-definitions): remove the rules that struct primary constructors take arguments, that fields of primary-constructor structs are immutable and that structs have no instance `let` or `do`. Add *Explicit parameterless constructors*, *Primary-constructor initializers* and the selected *Accessibility* rule. The final text must specify when a struct gets an implicit default constructor.
-- [§6.4.2](https://fsharp.github.io/fslang-spec/expressions/#642-object-construction-expressions): replace the zero-argument struct rule with the selected rule from *Meaning of `S()`*.
-- [§5.2.4](https://fsharp.github.io/fslang-spec/types-and-type-constraints/#524-default-constructor-constraints): add the selected rule from *Generic code*.
+- [§8.8](https://fsharp.github.io/fslang-spec/type-definitions/#88-struct-type-definitions): remove the rules that struct primary constructors take arguments, that fields of primary-constructor structs are immutable and that structs have no instance `let` or `do`. Add *Explicit parameterless constructors*, *Primary-constructor initializers*, *Accessibility* and *Zero-initialization*. A struct has an implicit default constructor only when it has no public parameterless constructor and no initializers.
+- [§6.4.2](https://fsharp.github.io/fslang-spec/expressions/#642-object-construction-expressions): replace the zero-argument struct rule with *Meaning of `S()`*.
+- [§5.2.4](https://fsharp.github.io/fslang-spec/types-and-type-constraints/#524-default-constructor-constraints): add the struct rule from *Generic code*.
 
 # Drawbacks
 
-- At a call site, `S()` can run code or zero-initialize, depending on the type, as in C#.
-- Zero-initialized values skip constructors and initializers. The zero value must stay valid.
-- Existing structs with `then` blocks still allow zero-initializing `S()`. Changing this would break code.
+- Under the new language version, `Nullable()`, `CancellationToken()`, `DateTime()` and other zero-initializing `S()` calls in existing code warn. The code fix rewrites them to `Unchecked.defaultof<S>`.
+- A byref-like struct with no `new()` and no field initializers, such as `Span<int>`, does not warn: `S()` skips no construction code, and `Unchecked.defaultof` is an error for it (FS0412). A byref-like struct with construction code still warns.
+- When `S()` zero-initializes, the property setter form `S(X = 1)` also warns, and the code fix does not apply.
+- Inside generic code, `Unchecked.defaultof<'T>` and `Array.zeroCreate<'T>` zero-initialize any `'T` without a warning, and the compiler does not check library functions that allocate zeroed memory. The zero value of a struct must stay valid.
 - A value used only during construction still takes space in each instance.
 
 # Alternatives
 
 - **Attribute to allow zero-initializing `S()`** ([dsyme on #1056](https://github.com/fsharp/fslang-suggestions/issues/1056#issuecomment-895235611)): `Unchecked.defaultof<S>` already says this.
-- **Warn when `S()` zero-initializes**: see the unresolved choices in *Meaning of `S()`*.
+- **Warning off by default for a zero-initializing `S()`**: a silent zero-initialization reads as a constructor call.
+- **Error for a zero-initializing `S()`**: breaks `Nullable()`, `CancellationToken()` and `DateTime()` in existing code.
+- **Let a struct with initializers satisfy the `new` constraint, as in C#**: `new 'T()` would skip the initializers.
 - **Non-public parameterless constructors** ([#362 comment](https://github.com/fsharp/fslang-suggestions/issues/362#issuecomment-894781609)): `S()`, `new 'T()` and C# `new S()` would disagree.
 - **Class rule for values** (field only if a member uses it): layout and equality would depend on member bodies.
 - **C# 11 auto-default structs**: not needed. Object initialization expressions and primary constructors assign every field.
@@ -133,27 +140,27 @@ Under the proposed resolution, `<@ S() @>` is `Expr.NewObject` when `S()` calls 
 
 # Prior art
 
-C# 10 added parameterless struct constructors and field initializers. C# 11 added auto-default structs. This RFC follows C# 10. Rule 1 for initializers has no C# counterpart.
+C# 10 added parameterless struct constructors and field initializers. C# 11 added auto-default structs. This RFC follows C# 10 for declarations and import. Unlike C#, it warns when zero-initialization skips a constructor or initializers. A struct with initializers and no parameterless constructor does not satisfy the `new` constraint.
 
 # Compatibility
 
-- **Breaking?** Not for source: all new forms were errors. The imported-constructor choice can affect binary compatibility. Ignoring all non-public parameterless constructors makes `S()` zero-initialize an imported struct whose `internal` constructor is visible through `InternalsVisibleTo`. Ignoring only inaccessible constructors preserves the existing call. No C# or F# compiler emits such constructors.
+- **Breaking?** All new forms were errors. Under the new language version, existing code gets the zero-initialization warning for a zero-initializing `S()`, which breaks builds that treat warnings as errors. It also gets the warning for arrays, fields and omitted optional arguments of C# structs with a parameterless constructor. The imported-constructor choice can change existing code on recompilation. Ignoring all non-public parameterless constructors makes `S()` zero-initialize an imported struct whose `internal` constructor is visible through `InternalsVisibleTo`. Ignoring only inaccessible constructors preserves the existing call. No C# or F# compiler emits such constructors.
 - **Older compilers, new source**: the errors above.
-- **Older compilers, new binaries**: Under the proposed rules, `S()` calls a public parameterless F# struct constructor, as it already does for C# 10 structs. It zero-initializes structs with initializers. Older readers must ignore the new metadata flag. CompilerCompat tests must cover it.
+- **Older compilers, new binaries**: `S()` calls a public parameterless F# struct constructor, as it already does for C# 10 structs. Older compilers apply today's rules to structs with initializers, so `S()` and `new 'T()` can zero-initialize them. Older readers must ignore the new metadata flag. CompilerCompat tests must cover it.
 - **FSharp.Core**: no change.
 
 # Interop
 
-Under the proposed accessibility rule, C# sees a normal public `.ctor()`, and `new S()` calls it. `default(S)`, arrays and `Activator.CreateInstance` behave as for C# structs. C# `new S()` zero-initializes a struct with initializers and no parameterless constructor. Imported and provided types follow the selected *Meaning of `S()`* rule.
+Under the proposed accessibility rule, C# sees a normal public `.ctor()`, and `new S()` calls it. `default(S)`, arrays and `Activator.CreateInstance` behave as for C# structs. C# `new S()` zero-initializes a struct with initializers and no parameterless constructor without a warning. Imported and provided types follow *Meaning of `S()`* and *Zero-initialization*.
 
 # Pragmatics
 
 ## Diagnostics
 
-- Proposed error: a non-public parameterless struct constructor declared in F#.
-- Proposed error: `S()` on a struct with initializers and no applicable constructor. The diagnostic includes a code fix to `Unchecked.defaultof<S>`.
-- When `S()` zero-initializes under rule 2, the selected warning policy from *Meaning of `S()`* applies. The warning suggests `Unchecked.defaultof<S>`.
-- Older language versions report the new forms as unavailable.
+- Error: a non-public parameterless struct constructor declared in F#.
+- Error: `S()` on a struct with initializers when no declared constructor applies.
+- Zero-initialization warning, on by default: rule 3 of *Meaning of `S()`* and the sites in *Zero-initialization*. When `S` has a public parameterless constructor, the code fix for `Array.zeroCreate n` is `Array.init n (fun _ -> S())`.
+- Older language versions report the new forms as unavailable and do not report the warning.
 
 ## Tooling
 
@@ -174,5 +181,5 @@ None.
 # Unresolved questions
 
 1. For imported types, ignore all non-public parameterless constructors (proposed, as in C#), or only inaccessible constructors under `InternalsVisibleTo`?
-2. When `S()` zero-initializes, keep the warning off by default, enable it by default for all structs, or enable it by default only for F# structs that declare a constructor?
-3. Should a struct with initializers and no parameterless constructor fail `'T : (new : unit -> 'T)`? Proposed: no, as in C#.
+2. Should `Unchecked.defaultof<S>` also warn when `S` has construction code? Proposed: no.
+3. How do callers get rule 2 and the `new` constraint rule when a signature file hides the fields of a struct? Today such a signature hides FS0688 and the `new` constraint error.
